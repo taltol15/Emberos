@@ -1,0 +1,14 @@
+# Architecture decision records
+
+| ADR | Title | Status |
+|---|---|---|
+| [0001](0001-base-os.md) | Raspberry Pi OS Lite 64-bit (Trixie) as base OS | Accepted |
+| [0002](0002-repository-layout.md) | Simplified monorepo layout | Accepted |
+| [0003](0003-media-engine-mpv.md) | mpv on DRM/KMS as the media engine | Accepted, provisional pending hardware evidence |
+| [0004](0004-python-stdlib-runtime.md) | Standard-library-only Python for the playback service | Accepted |
+| [0005](0005-service-separation.md) | Separate player and management services | Accepted |
+| [0006](0006-image-build-pi-gen.md) | Image build with pinned pi-gen + shared installer | Accepted |
+| [0007](0007-media-distribution.md) | Media distribution outside git | Accepted |
+| [0008](0008-filesystem-protection.md) | Writable root with minimal writes in V1; overlayfs evaluated | Proposed |
+
+Template: Context - Decision - Consequences - Validation required.

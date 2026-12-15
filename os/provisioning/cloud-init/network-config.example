@@ -1,0 +1,11 @@
+# Example Wi-Fi configuration (copy to the boot partition as "network-config").
+# Netplan v2 format, applied by cloud-init on first boot.
+network:
+  version: 2
+  wifis:
+    wlan0:
+      dhcp4: true
+      regulatory-domain: IL
+      access-points:
+        "YourNetworkName":
+          password: "your-wifi-password"

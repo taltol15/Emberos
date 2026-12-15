@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "emberos"
+dynamic = ["version"]
+description = "EmberOS - open-source ambient display appliance"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+# Phase 1 runtime is intentionally standard-library only.
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.10"]
+
+[project.scripts]
+emberctl = "emberos.cli:main"
+emberos-playerd = "emberos.daemon:main"
+emberos-diag = "emberos.diagnostics:main"
+emberos-bench = "emberos.bench:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "emberos.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "."]
+markers = [
+  "integration: needs real mpv/ffmpeg binaries (runs on CI, not hardware proof)",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF"]
+ignore = ["S603", "S607", "S101", "RUF001", "RUF002", "RUF003", "SIM102", "SIM105"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "B"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src/emberos"]
+warn_unused_ignores = true

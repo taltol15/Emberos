@@ -1,0 +1,295 @@
+"""Supervisor reliability behaviour, driven tick by tick with a manual clock."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from emberos.config import Config, HealthConfig
+from emberos.display import Connector
+from emberos.player.fake import FakeBackend
+from emberos.scenes.library import SceneLibrary
+from emberos.state import StateStore, UserState
+from emberos.supervisor import CommandError, PlayerState, Supervisor
+from tests.conftest import write_scene
+
+HDMI = Connector(card=1, name="HDMI-A-1", status="connected", modes=("1920x1080",), edid_sha256="a")
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.t = 1000.0
+
+    def __call__(self) -> float:
+        return self.t
+
+    def advance(self, dt: float) -> None:
+        self.t += dt
+
+
+class Harness:
+    def __init__(self, tmp_path: Path, health: HealthConfig | None = None) -> None:
+        self.clock = Clock()
+        self.builtin = tmp_path / "builtin"
+        self.user = tmp_path / "user"
+        write_scene(self.builtin, "emberos-fallback")
+        write_scene(self.builtin, "synthetic-fireplace")
+        write_scene(self.user, "rain")
+        self.cfg = replace(Config(), health=health or HealthConfig(startup_grace=5, freeze_timeout=10))
+        self.backends: list[FakeBackend] = []
+        self.displays: list[Connector] = [HDMI]
+        self.store = StateStore(tmp_path / "state.json")
+        self.sup = Supervisor(
+            self.cfg,
+            SceneLibrary(self.builtin, self.user),
+            self.store,
+            self._factory,
+            lambda: list(self.displays),
+            clock=self.clock,
+        )
+        self.fail_next_starts = 0
+        self.fail_paths: set[Path] = set()
+
+    def _factory(self, output: Connector | None, user: UserState) -> FakeBackend:
+        b = FakeBackend(duration=20, clock=self.clock)
+        b.fail_start = 1 if self.fail_next_starts > 0 else 0
+        self.fail_next_starts = max(0, self.fail_next_starts - 1)
+        b.fail_paths = self.fail_paths
+        self.backends.append(b)
+        return b
+
+    @property
+    def backend(self) -> FakeBackend:
+        return self.backends[-1]
+
+    async def boot(self) -> None:
+        self.sup.user = self.store.load()
+        if self.sup.user.active_scene is None:
+            self.sup.user.active_scene = self.cfg.scenes.default
+        self.sup.library.refresh()
+        await self.sup.tick()
+
+    async def run_for(self, seconds: float, step: float = 2.0) -> None:
+        elapsed = 0.0
+        while elapsed < seconds:
+            self.clock.advance(step)
+            elapsed += step
+            await self.sup.tick()
+
+
+@pytest.fixture
+def h(tmp_path: Path) -> Harness:
+    return Harness(tmp_path)
+
+
+async def test_boot_plays_default_scene(h: Harness) -> None:
+    await h.boot()
+    assert h.sup.state == PlayerState.PLAYING
+    assert h.sup.playing_scene is not None and h.sup.playing_scene.id == "synthetic-fireplace"
+    await h.run_for(30)
+    assert h.sup.state == PlayerState.PLAYING
+    assert h.sup.total_restarts == 0
+
+
+async def test_crash_is_recovered_with_backoff(h: Harness) -> None:
+    await h.boot()
+    h.backend.crash()
+    await h.run_for(2)
+    assert h.sup.state == PlayerState.RECOVERING
+    assert h.sup.total_restarts == 1
+    await h.run_for(2)
+    assert h.sup.state == PlayerState.PLAYING
+    assert len(h.backends) == 2
+
+
+async def test_frozen_playback_detected(h: Harness) -> None:
+    await h.boot()
+    await h.run_for(6)
+    h.backend.freeze()
+    await h.run_for(8)
+    assert h.sup.total_restarts == 0  # not yet past freeze_timeout
+    await h.run_for(6)
+    assert h.sup.total_restarts == 1
+    assert "frozen" in (h.sup.last_error or "")
+
+
+async def test_pause_is_not_a_freeze(h: Harness) -> None:
+    await h.boot()
+    await h.sup.cmd_pause()
+    await h.run_for(60)
+    assert h.sup.total_restarts == 0
+    assert h.sup.state == PlayerState.PAUSED
+    await h.sup.cmd_play()
+    await h.run_for(4)
+    assert h.sup.state == PlayerState.PLAYING
+
+
+async def test_unresponsive_player(h: Harness) -> None:
+    await h.boot()
+    h.backend.hang_probe = True
+    await h.run_for(2)
+    assert h.sup.total_restarts == 1
+    assert "not responding" in (h.sup.last_error or "")
+
+
+async def test_repeated_failures_switch_to_fallback_and_backoff_is_bounded(h: Harness) -> None:
+    await h.boot()
+    delays = []
+    for _ in range(h.cfg.health.max_failures):
+        h.backend.crash()
+        await h.sup.tick()
+        delays.append(h.sup.next_attempt_at - h.clock())
+        h.clock.t = h.sup.next_attempt_at
+        await h.sup.tick()
+    assert delays[:3] == [1.0, 2.0, 4.0]
+    assert h.sup.fallback_active
+    assert h.sup.playing_scene is not None and h.sup.playing_scene.id == "emberos-fallback"
+    # backoff never exceeds the configured maximum
+    for _ in range(12):
+        h.backend.crash()
+        await h.sup.tick()
+        assert h.sup.next_attempt_at - h.clock() <= h.cfg.health.backoff_max
+        h.clock.t = h.sup.next_attempt_at
+        await h.sup.tick()
+
+
+async def test_stable_playback_resets_failure_counter(h: Harness) -> None:
+    await h.boot()
+    h.backend.crash()
+    await h.run_for(4)
+    assert h.sup.consecutive_failures == 1
+    await h.run_for(40)
+    assert h.sup.consecutive_failures == 0
+
+
+async def test_unplayable_media_falls_back_immediately(h: Harness) -> None:
+    h.fail_paths.add(h.builtin / "synthetic-fireplace" / "video.mp4")
+    await h.boot()
+    await h.sup.tick()
+    assert h.sup.fallback_active
+    assert h.sup.playing_scene is not None and h.sup.playing_scene.id == "emberos-fallback"
+
+
+async def test_missing_scene_uses_default(h: Harness) -> None:
+    await h.boot()
+    await h.sup.cmd_scene("rain")
+    await h.sup.tick()
+    assert h.sup.playing_scene is not None and h.sup.playing_scene.id == "rain"
+    (h.user / "rain" / "video.mp4").unlink()  # e.g. USB drive removed
+    h.backend.crash()
+    await h.run_for(2)
+    await h.run_for(2)
+    assert h.sup.playing_scene is not None and h.sup.playing_scene.id == "synthetic-fireplace"
+    assert h.sup.fallback_active
+    assert h.sup.desired_scene_id == "rain"
+
+
+async def test_fallback_retries_desired_scene_later(h: Harness) -> None:
+    h.fail_paths.add(h.builtin / "synthetic-fireplace" / "video.mp4")
+    await h.boot()
+    await h.sup.tick()
+    assert h.sup.fallback_active
+    h.fail_paths.clear()
+    await h.run_for(h.cfg.health.fallback_retry_after + 4)
+    assert not h.sup.fallback_active
+    assert h.sup.playing_scene is not None and h.sup.playing_scene.id == "synthetic-fireplace"
+
+
+async def test_no_scene_at_all(tmp_path: Path) -> None:
+    h = Harness(tmp_path)
+    for sid in ("emberos-fallback", "synthetic-fireplace"):
+        (h.builtin / sid / "video.mp4").unlink()
+    await h.boot()
+    await h.sup.tick()
+    assert h.sup.state == PlayerState.NO_SCENE
+
+
+async def test_waits_for_display_and_recovers_on_hotplug(h: Harness) -> None:
+    h.displays = []
+    await h.boot()
+    assert h.sup.state == PlayerState.WAITING_FOR_DISPLAY
+    assert h.backends == []
+    h.displays = [HDMI]
+    await h.run_for(2)
+    assert h.sup.state == PlayerState.PLAYING
+    h.displays = []
+    await h.run_for(2)
+    assert h.sup.state == PlayerState.WAITING_FOR_DISPLAY
+    h.displays = [replace(HDMI, edid_sha256="other-tv")]
+    await h.run_for(2)
+    assert h.sup.state == PlayerState.PLAYING
+    assert h.sup.total_restarts == 0  # hotplug is not a failure
+
+
+async def test_display_swap_restarts_player(h: Harness) -> None:
+    await h.boot()
+    h.displays = [replace(HDMI, edid_sha256="new-tv")]
+    await h.run_for(2)
+    await h.run_for(2)
+    assert len(h.backends) == 2
+    assert h.sup.state == PlayerState.PLAYING
+
+
+async def test_start_failure_is_retried(h: Harness) -> None:
+    h.fail_next_starts = 2
+    await h.boot()
+    assert h.sup.state == PlayerState.RECOVERING
+    await h.run_for(8)
+    assert h.sup.state == PlayerState.PLAYING
+
+
+async def test_volume_mute_scene_persist(h: Harness, tmp_path: Path) -> None:
+    await h.boot()
+    assert await h.sup.cmd_volume(250) == 100
+    assert await h.sup.cmd_volume(35) == 35
+    assert await h.sup.cmd_mute("toggle") is True
+    await h.sup.cmd_scene("rain")
+    assert h.backend.volume == 35 and h.backend.muted
+    await h.run_for(4)  # debounce elapsed -> written
+    st = StateStore(tmp_path / "state.json").load()
+    assert (st.volume, st.muted, st.active_scene) == (35, True, "rain")
+    # a new supervisor (reboot) restores the state
+    h2 = Harness(tmp_path / "x")
+    h2.store = StateStore(tmp_path / "state.json")
+    h2.sup.store = h2.store
+    await h2.boot()
+    assert h2.sup.playing_scene is not None and h2.sup.playing_scene.id == "rain"
+    assert h2.backend.volume == 35 and h2.backend.muted
+
+
+async def test_invalid_commands(h: Harness) -> None:
+    await h.boot()
+    with pytest.raises(CommandError):
+        await h.sup.cmd_scene("../../etc/passwd")
+    with pytest.raises(CommandError):
+        await h.sup.cmd_volume("10")
+    with pytest.raises(CommandError):
+        await h.sup.cmd_volume(True)
+    with pytest.raises(CommandError):
+        await h.sup.cmd_mute("maybe")
+    with pytest.raises(CommandError):
+        await h.sup.cmd_fit("zoom")
+
+
+async def test_stop_and_play(h: Harness) -> None:
+    await h.boot()
+    await h.sup.cmd_stop()
+    await h.sup.tick()
+    assert h.sup.state == PlayerState.STOPPED
+    await h.run_for(60)
+    assert h.sup.total_restarts == 0
+    await h.sup.cmd_play()
+    await h.sup.tick()
+    assert h.sup.state == PlayerState.PLAYING
+
+
+async def test_status_shape(h: Harness) -> None:
+    await h.boot()
+    await h.run_for(2)
+    st = h.sup.status()
+    assert st["state"] == "playing"
+    assert st["display"]["connector"] == "HDMI-A-1"
+    assert st["player"]["hwdec"] == "fake"
+    assert st["scene"]["id"] == "synthetic-fireplace"

@@ -1,0 +1,17 @@
+# pi-gen configuration for EmberOS (rendered by build.sh)
+IMG_NAME="emberos-rpi4-arm64"
+PI_GEN_RELEASE="EmberOS @EMBEROS_VERSION@ (unofficial, not affiliated with Raspberry Pi Ltd)"
+RELEASE="trixie"
+DEPLOY_COMPRESSION="xz"
+COMPRESSION_LEVEL=6
+LOCALE_DEFAULT="en_US.UTF-8"
+KEYBOARD_KEYMAP="us"
+KEYBOARD_LAYOUT="English (US)"
+TIMEZONE_DEFAULT="Etc/UTC"
+TARGET_HOSTNAME="emberos"
+# Administrator account exists but is LOCKED (no password). Access is granted
+# per device through cloud-init user-data on the boot partition.
+FIRST_USER_NAME="emberadmin"
+ENABLE_SSH=0
+ENABLE_CLOUD_INIT=1
+STAGE_LIST="stage0 stage1 stage2 stage-emberos"

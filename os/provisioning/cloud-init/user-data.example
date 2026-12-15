@@ -1,0 +1,14 @@
+#cloud-config
+# Example per-device customisation for the EmberOS image (copy to the boot
+# partition as "user-data"). Never put a shared password here; prefer an SSH key.
+hostname: emberos
+users:
+  - name: emberadmin
+    groups: [sudo, emberos]
+    shell: /bin/bash
+    lock_passwd: true
+    ssh_authorized_keys:
+      - ssh-ed25519 AAAA...replace-with-your-public-key... you@laptop
+ssh_pwauth: false
+runcmd:
+  - [systemctl, enable, --now, ssh]

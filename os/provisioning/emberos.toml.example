@@ -1,0 +1,37 @@
+# EmberOS configuration (/etc/emberos/emberos.toml)
+# Every key is optional. Invalid values are reported by `emberos-diag` and
+# replaced by their defaults - playback never stops because of a typo here.
+
+[player]
+# Video output: "gpu" (OpenGL ES via KMS/DRM) is the default on Raspberry Pi 4.
+vo = "gpu"
+gpu_context = "drm"
+# Ordered list of hardware decoding methods tried by mpv. PROVISIONAL:
+# validate on your hardware with `emberos-bench` (see docs/benchmarks).
+hwdec = "drm,v4l2m2m-copy,auto-safe"
+# "auto" picks the first connected HDMI output.
+drm_device = "auto"
+drm_connector = "auto"
+# "preferred" uses the display's preferred mode, or e.g. "1920x1080@60".
+drm_mode = "preferred"
+# "auto" maps HDMI-A-1/2 to the matching vc4hdmi ALSA card, or an mpv
+# --audio-device value such as "alsa/hdmi:CARD=vc4hdmi0,DEV=0".
+audio_device = "auto"
+# "fit" (letterbox), "fill" (crop to fill), "stretch".
+video_fit = "fit"
+
+[scenes]
+default = "synthetic-fireplace"
+fallback = "emberos-fallback"
+
+[audio]
+default_volume = 60
+max_volume = 100
+
+[health]
+check_interval = 2.0
+freeze_timeout = 12.0
+max_failures = 4
+failure_window = 180.0
+backoff_max = 60.0
+require_display = true

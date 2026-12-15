@@ -1,0 +1,23 @@
+# Changelog
+
+All notable changes are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+versioning: [SemVer](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+- Phase 0: product requirements, architecture, threat model, ADRs 0001-0008, risk register,
+  hardware test plan, benchmark methodology, media and compliance plans.
+- Phase 1 playback appliance:
+  - mpv/DRM player backend behind a player abstraction, with JSON IPC.
+  - Playback supervisor: progress-based health checks, freeze detection, bounded
+    exponential backoff, fallback scene, display wait and HDMI hotplug recovery,
+    systemd watchdog integration.
+  - Scene manifest format v1 with validation (path traversal, symlink escape, type allowlist).
+  - Persistent user state with atomic, debounced writes.
+  - Local control socket and `emberctl`; `emberos-diag`; `emberos-bench`.
+  - Procedurally generated CC0 scenes: fallback glow, synthetic fireplace, loop test patterns.
+  - Installer/uninstaller for Raspberry Pi OS Lite 64-bit (Trixie), appliance display mode.
+  - pi-gen stage and build script (pinned pi-gen revision).
+  - Guided hardware validation script.
+  - CI: lint, format, mypy, shellcheck, tests (incl. real mpv), installer container test, tarball.
