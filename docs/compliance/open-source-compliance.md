@@ -2,7 +2,7 @@
 
 | Item | Where | Status |
 |---|---|---|
-| Project license (MIT, owner approval pending) | `LICENSE` | Done |
+| Project license (MIT, approved by the owner on 2026-12-16) | `LICENSE` | Done |
 | Third-party notices | `THIRD_PARTY_NOTICES.md` | Initial |
 | Image package inventory | `*.packages.txt` from pi-gen | Build script |
 | SBOM (SPDX/CycloneDX) for image and tarball | CI (e.g. syft, pinned) | Phase 4 |
