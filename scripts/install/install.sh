@@ -15,7 +15,7 @@ set -euo pipefail
 PROG=emberos-install
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PREFIX=/opt/emberos
-APT_PACKAGES=(mpv ffmpeg python3 python3-aiohttp alsa-utils avahi-daemon v4l-utils)
+APT_PACKAGES=(mpv ffmpeg python3 python3-aiohttp alsa-utils avahi-daemon v4l-utils openssl iproute2)
 MIN_FREE_MB=1500
 
 YES=0; APPLIANCE=ask; DO_APT=1; DO_START=1; IMAGE_BUILD=0; FORCE_OS=0

@@ -141,7 +141,7 @@ function authShell(titleKey, ...content) {
     h("h1", { text: t(titleKey) }),
     h("p", { class: "tag", text: t("app_tagline") }),
     h("div", { class: "card" }, ...content),
-    h("p", { class: "note", text: t("http_note") }),
+    location.protocol === "https:" ? null : h("p", { class: "note", text: t("http_note") }),
     langSwitch(),
   );
 }
@@ -745,7 +745,7 @@ function systemView() {
     h("h2", { text: t("device") }), deviceSection(),
     h("h2", { text: "Wi-Fi" }), wifiSection(),
     h("h2", { text: t("backup_title") }), backupSection(),
-    h("h2", { text: t("security") }), h("section", { class: "card" }, form, h("p", { class: "note", text: t("http_note") })),
+    h("h2", { text: t("security") }), httpsSection(), h("section", { class: "card" }, form),
     h("h2", { text: t("language") }), h("section", { class: "card" }, langSwitch()),
     h("section", { class: "card row" }, restart, logout),
     h("h2", { text: t("activity") }), h("section", { class: "card" }, log));
@@ -783,6 +783,36 @@ function deviceSection() {
       h("div", { class: "row" },
         h("button", { text: t("reboot"), onclick: power("reboot") }),
         h("button", { class: "danger", text: t("poweroff"), onclick: power("poweroff") })),
+    );
+  })();
+  return box;
+}
+
+function httpsSection() {
+  const box = h("section", { class: "card" }, h("p", { class: "muted", text: t("loading") }));
+  (async () => {
+    let info;
+    try { info = await api("GET", "/tls"); } catch { info = { enabled: false }; }
+    if (!info.enabled) {
+      box.replaceChildren(h("p", { class: "note", text: t("http_note") }),
+        info.error ? h("p", { class: "muted", dir: "auto", text: t("https_error", { msg: info.error }) }) : null);
+      return;
+    }
+    box.replaceChildren(
+      h("p", { class: info.secure ? "ok" : "note", text: info.secure ? t("https_on") : t("http_note") }),
+      h("p", { class: "muted", text: t("https_intro") }),
+      h("ol", { class: "steps" },
+        h("li", {}, t("https_step1"), " ",
+          h("a", { class: "btn", href: "/ca.crt", download: "", text: t("https_download_ca") })),
+        h("li", { text: t("https_step2") }),
+        h("li", {}, t("https_step3"), " ", h("a", { href: info.url, dir: "ltr", text: info.url }))),
+      h("label", { text: t("https_fingerprint") }),
+      h("code", { class: "fp", dir: "ltr", text: info.fingerprint || "–" }),
+      h("div", { class: "hint", text: t("https_fingerprint_hint") }),
+      h("div", { class: "hint", dir: "auto" }, t("https_names"), " ",
+        h("bdi", { dir: "ltr", text: (info.names || []).join(", ") }),
+        info.expires ? ` · ${t("https_expires")} ` : null,
+        info.expires ? h("bdi", { dir: "ltr", text: info.expires }) : null),
     );
   })();
   return box;

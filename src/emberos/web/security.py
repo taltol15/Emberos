@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import hmac
 import ipaddress
-import socket
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -18,11 +17,14 @@ from typing import Any
 from aiohttp import web
 
 from .auth import token_hash
+from .tls import current_hostname
 
 COOKIE = "emberos_session"
 CSRF_HEADER = "X-CSRF-Token"
 MUTATING = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 PUBLIC_API = frozenset({("GET", "/api/v1/auth/state"), ("POST", "/api/v1/auth/setup"), ("POST", "/api/v1/auth/login")})
+# Paths reachable over plain HTTP even when redirect_http is on.
+NO_REDIRECT = frozenset({"/ca.crt"})
 TOUCH_EVERY = 3600.0
 
 CSP = (
@@ -53,7 +55,7 @@ def split_host(host: str) -> str:
 
 
 def default_hosts() -> set[str]:
-    name = socket.gethostname().lower()
+    name = current_hostname()
     return {name, f"{name}.local", "localhost"}
 
 

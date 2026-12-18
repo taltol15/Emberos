@@ -16,6 +16,7 @@ import secrets
 import shutil
 import signal
 import socket
+import ssl
 import subprocess
 import sys
 import time
@@ -34,16 +35,19 @@ from ..scenes.library import SceneLibrary
 from ..scenes.manifest import AUDIO_EXTS, CATEGORIES, VIDEO_EXTS, ManifestError, ensure_inside, load_scene
 from ..systemd import notify
 from ..tools import import_scene
-from . import auth, backup, scheduler
+from . import auth, backup, scheduler, tls
 from .db import Database
 from .jobs import ImportManager
 from .player import PlayerClient, PlayerCommandError, PlayerUnavailable
 from .security import (
+    NO_REDIRECT,
+    Handler,
     clear_session_cookie,
     default_hosts,
     error,
     make_middleware,
     set_session_cookie,
+    split_host,
 )
 
 log = logging.getLogger("emberos.web")
@@ -73,6 +77,8 @@ class WebState:
     upload_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     scheduler: scheduler.Scheduler | None = None
     overlay_shown: str | None = None
+    tls: tls.TlsManager | None = None
+    tls_error: str | None = None
 
     @property
     def setup_required(self) -> bool:
@@ -141,7 +147,7 @@ def primary_ip() -> str | None:
 
 
 def setup_overlay_text(state: WebState) -> str:
-    host = socket.gethostname().lower()
+    host = tls.current_hostname()
     port = "" if state.cfg.web.port == 80 else f":{state.cfg.web.port}"
     ip = primary_ip()
     addr = f"http://{host}.local{port}" + (f"  or  http://{ip}{port}" if ip else "")
@@ -718,7 +724,7 @@ async def system(request: web.Request) -> web.Response:
     return web.json_response(
         {
             "version": __version__,
-            "hostname": socket.gethostname(),
+            "hostname": tls.current_hostname(),
             "ip": primary_ip(),
             "timezone": datetime.now().astimezone().tzname(),
             "time": datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -752,7 +758,7 @@ async def device_get(request: web.Request) -> web.Response:
         wifi = await call_helper(request, "wifi_status")
         available = True
     except ApiError:
-        info, wifi, available = {"hostname": socket.gethostname(), "timezone": None}, None, False
+        info, wifi, available = {"hostname": tls.current_hostname(), "timezone": None}, None, False
     return web.json_response({"available": available, **info, "wifi": wifi})
 
 
@@ -777,6 +783,7 @@ async def device_set(request: web.Request) -> web.Response:
     if what == "hostname":
         result = await call_helper(request, "set_hostname", {"hostname": data.get("hostname")})
         s.db.audit("hostname", f"{result.get('previous')} -> {result.get('hostname')}")
+        refresh_tls_soon(s)
     elif what == "timezone":
         result = await call_helper(request, "set_timezone", {"timezone": data.get("timezone")})
         s.db.audit("timezone", str(result.get("timezone")))
@@ -828,7 +835,7 @@ async def settings_backup(request: web.Request) -> web.Response:
     except ApiError:
         device = None
     data = backup.build_backup({"enabled": enabled, "rules": [r.to_json() for r in rules]}, user, device)
-    host = re.sub(r"[^a-z0-9-]", "", str((device or {}).get("hostname") or socket.gethostname()).lower())[:63]
+    host = re.sub(r"[^a-z0-9-]", "", str((device or {}).get("hostname") or tls.current_hostname()).lower())[:63]
     name = f"emberos-settings-{host or 'device'}-{datetime.now().strftime('%Y%m%d')}.json"
     s.db.audit("settings_backup")
     return web.json_response(
@@ -885,6 +892,8 @@ async def settings_restore(request: web.Request) -> web.Response:
         try:
             await call_helper(request, cmd, {key: plan.device[key]})
             applied.append(f"device.{key}")
+            if key == "hostname":
+                refresh_tls_soon(s)
         except ApiError as exc:
             skipped.append({"item": f"device.{key}", "reason": exc.code})
     s.db.audit("settings_restore", ",".join(applied)[:200] or "nothing")
@@ -893,16 +902,98 @@ async def settings_restore(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "applied": applied, "skipped": skipped})
 
 
+# ---------------------------------------------------------------- HTTPS (ADR-0011)
+
+
+def refresh_tls_soon(state: WebState) -> None:
+    """Re-issue the server certificate after a name change (runs in the background)."""
+    if state.tls is not None:
+        task = asyncio.get_running_loop().create_task(_refresh_tls(state))
+        _BACKGROUND.add(task)
+        task.add_done_callback(_BACKGROUND.discard)
+
+
+_BACKGROUND: set[asyncio.Task[None]] = set()
+
+
+async def _refresh_tls(state: WebState) -> None:
+    if state.tls is None:
+        return
+    try:
+        await asyncio.to_thread(state.tls.refresh)
+        state.tls_error = None
+    except (OSError, subprocess.SubprocessError, ValueError, ssl.SSLError) as exc:
+        state.tls_error = str(exc)[:200]
+        log.error("certificate refresh failed: %s", exc)
+
+
+async def ca_download(request: web.Request) -> web.Response:
+    s = st(request)
+    if s.tls is None or not s.tls.ca_cert.exists():
+        raise web.HTTPNotFound(text="HTTPS is not enabled")
+    pem = await asyncio.to_thread(s.tls.ca_pem)
+    return web.Response(
+        body=pem.encode("ascii"),
+        headers={
+            "Content-Type": "application/x-x509-ca-cert",
+            "Content-Disposition": f'attachment; filename="emberos-{tls.current_hostname()}-ca.crt"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+async def tls_info(request: web.Request) -> web.Response:
+    s = st(request)
+    port = s.cfg.web.https_port
+    if s.tls is None:
+        return web.json_response({"enabled": False, "secure": request.secure})
+    info = await asyncio.to_thread(s.tls.info)
+    return web.json_response(
+        {
+            "enabled": s.tls.context is not None,
+            "error": s.tls_error,
+            "port": port,
+            "secure": request.secure,
+            "redirect_http": s.cfg.web.redirect_http,
+            "url": f"https://{tls.current_hostname()}.local{'' if port == 443 else f':{port}'}/",
+            **info,
+        }
+    )
+
+
+def make_redirect(state: WebState) -> Any:
+    @web.middleware
+    async def redirect_http(request: web.Request, handler: Handler) -> web.StreamResponse:
+        tls_ready = state.tls is not None and state.tls.context is not None
+        if (
+            state.cfg.web.redirect_http
+            and tls_ready
+            and not request.secure
+            and request.method in ("GET", "HEAD")
+            and request.path not in NO_REDIRECT
+            and not request.path.startswith("/api/")
+        ):
+            port = state.cfg.web.https_port
+            host = split_host(request.host)
+            host = f"[{host}]" if ":" in host else host
+            raise web.HTTPFound(f"https://{host}{'' if port == 443 else f':{port}'}{request.path_qs}")
+        return await handler(request)
+
+    return redirect_http
+
+
 def create_app(state: WebState) -> web.Application:
     hosts = lambda: default_hosts() | state.extra_hosts  # noqa: E731 - hostname can change at runtime
     app = web.Application(
-        middlewares=[make_middleware(DB, hosts, state.cfg.web.session_days), api_errors],
+        middlewares=[make_middleware(DB, hosts, state.cfg.web.session_days), make_redirect(state), api_errors],
         client_max_size=MAX_JSON,
     )
     app[STATE] = state
     app[DB] = state.db
     r = app.router
     r.add_get("/", index)
+    r.add_get("/ca.crt", ca_download)
+    r.add_get("/api/v1/tls", tls_info)
     r.add_static("/static/", STATIC_DIR, follow_symlinks=False)
     r.add_get("/api/v1/auth/state", auth_state)
     r.add_post("/api/v1/auth/setup", auth_setup)
@@ -999,6 +1090,7 @@ async def background(state: WebState) -> None:
     """Keep the setup overlay in sync (player restarts lose it) and purge old sessions."""
     last_code = None
     last_purge = 0.0
+    last_tls = time.time()
     while True:
         if state.setup_required:
             if state.pairing is not None and state.pairing.code != last_code:
@@ -1010,6 +1102,10 @@ async def background(state: WebState) -> None:
         if time.time() - last_purge > 3600:
             state.db.purge_sessions(time.time())
             last_purge = time.time()
+        if state.tls is not None and state.tls.context is not None and time.time() - last_tls > 300:
+            # addresses change with DHCP; renew before expiry
+            await _refresh_tls(state)
+            last_tls = time.time()
         await asyncio.sleep(15)
 
 
@@ -1022,6 +1118,19 @@ async def serve(cfg: Config, paths: Paths) -> None:
     site = web.TCPSite(runner, host=host, port=cfg.web.port, reuse_address=True)
     await site.start()
     log.info("listening on %s:%s", host or "*", cfg.web.port)
+    if cfg.web.https_port:
+        state.tls = tls.TlsManager(paths.web_state_dir / "tls")
+        await _refresh_tls(state)
+        if state.tls.context is not None:
+            tls_site = web.TCPSite(runner, host=host, port=cfg.web.https_port, ssl_context=state.tls.context,
+                                   reuse_address=True)  # fmt: skip
+            try:
+                await tls_site.start()
+                log.info("HTTPS on port %s, CA SHA-256 %s", cfg.web.https_port, state.tls.ca_fingerprint())
+            except OSError as exc:
+                state.tls_error = f"cannot listen on port {cfg.web.https_port}: {exc}"
+                state.tls.context = None
+                log.error("%s", state.tls_error)
     tasks = [
         asyncio.create_task(state.jobs.run(), name="jobs"),
         asyncio.create_task(background(state), name="overlay"),

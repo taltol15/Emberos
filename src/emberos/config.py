@@ -132,6 +132,11 @@ class WebConfig:
     # client addresses), "localhost", or one IP address.
     bind: str = "all"
     port: int = 80
+    # HTTPS with the device's own certificate authority (ADR-0011); 0 turns it off.
+    https_port: int = 443
+    # Send browsers that open the http:// address to https:// (only once the CA is installed
+    # on every device that uses the page).
+    redirect_http: bool = False
     max_upload_mib: int = 4096
     min_free_mib: int = 1024
     session_days: int = 14
@@ -211,6 +216,7 @@ def _check(section: str, key: str, value: Any, default: Any, errors: list[str]) 
         "audio.max_volume": lambda v: 1 <= v <= 100,
         "web.bind": lambda v: v in ("all", "localhost") or _is_ip(v),
         "web.port": lambda v: 1 <= v <= 65535,
+        "web.https_port": lambda v: 0 <= v <= 65535,
         "web.max_upload_mib": lambda v: 16 <= v <= 65536,
         "web.min_free_mib": lambda v: 100 <= v <= 65536,
         "web.session_days": lambda v: 1 <= v <= 365,

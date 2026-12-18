@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 import stat
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -13,7 +14,7 @@ from typing import Any
 import pytest
 
 aiohttp = pytest.importorskip("aiohttp")
-from aiohttp import FormData  # noqa: E402
+from aiohttp import FormData, web  # noqa: E402
 from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
 
 from emberos.config import Config  # noqa: E402
@@ -454,3 +455,56 @@ async def test_settings_backup_and_restore(tmp_path: Path) -> None:
             assert set(again["device"]) == {"hostname", "timezone"}
         finally:
             task.cancel()
+
+
+@pytest.mark.skipif(shutil.which("openssl") is None, reason="openssl not installed")
+async def test_https_ca_download_redirect_and_real_handshake(tmp_path: Path) -> None:
+    import ssl as _ssl
+
+    import aiohttp
+
+    from emberos.config import WebConfig
+    from emberos.web import tls as T
+    from emberos.web.app import create_app
+
+    mgr = T.TlsManager(tmp_path / "tls", hostname=lambda: "localhost-test", addresses=lambda: ["127.0.0.1"])
+    mgr.refresh()
+    async with web_env(tmp_path, web=WebConfig(redirect_http=True, https_port=8443)) as env:
+        env.state.tls = mgr
+        # the CA is public: it can be fetched before logging in, and is never redirected
+        async with env.client.get("/ca.crt", allow_redirects=False) as r:
+            assert r.status == 200 and r.headers["Content-Type"] == "application/x-x509-ca-cert"
+            assert (await r.text()).startswith("-----BEGIN CERTIFICATE-----")
+        st, _ = await env.req("GET", "/tls")
+        assert st == 401
+        async with env.client.get("/", allow_redirects=False) as r:
+            assert r.status == 302
+            assert r.headers["Location"].startswith("https://127.0.0.1:8443/")
+        await env.setup()  # API calls are not redirected
+        st, data = await env.req("GET", "/tls")
+        assert st == 200 and data["enabled"] and data["port"] == 8443 and not data["secure"]
+        assert data["fingerprint"] == mgr.ca_fingerprint()
+
+        # a real TLS listener with the same app; the client trusts only the device CA
+        runner = web.AppRunner(create_app(env.state), access_log=None)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0, ssl_context=mgr.context)
+        await site.start()
+        port = site._server.sockets[0].getsockname()[1]  # type: ignore[union-attr]
+        try:
+            client_ctx = _ssl.create_default_context(cafile=str(mgr.ca_cert))
+            async with aiohttp.ClientSession() as cs:
+                async with cs.get(f"https://127.0.0.1:{port}/api/v1/auth/state", ssl=client_ctx) as r:
+                    assert r.status == 200
+                # the session cookie is Secure over HTTPS
+                async with cs.post(
+                    f"https://127.0.0.1:{port}/api/v1/auth/login", json={"password": PASSWORD}, ssl=client_ctx
+                ) as r:
+                    assert r.status == 200
+                    assert "Secure" in r.headers["Set-Cookie"]
+                # without the CA the certificate is not trusted
+                with pytest.raises(aiohttp.ClientConnectorCertificateError):
+                    async with cs.get(f"https://127.0.0.1:{port}/", ssl=_ssl.create_default_context()):
+                        pass
+        finally:
+            await runner.cleanup()

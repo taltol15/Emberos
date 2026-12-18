@@ -35,9 +35,22 @@ out, and shows a new setup code on the TV.
   zone, restart and shutdown, Wi-Fi (through `emberos-helper`, ADR-0010); settings backup and
   restore (the file never holds the password or Wi-Fi passwords).
 
+## Encrypted connection (HTTPS)
+Each device creates its own certificate authority on first start (ADR-0011). To use
+`https://<name>.local/` without browser warnings, install the device certificate once on each
+phone or computer: System page > Security > Download certificate, then install it as a
+trusted certificate (the page lists the steps for iPhone and Android). Compare the
+fingerprint shown there with `sudo emberos-webctl ca-fingerprint` if you want to be sure the
+file came from your device. The certificate is only valid for `.local` names and home
+network addresses. `sudo emberos-webctl new-ca` replaces it (install the new one again).
+
+The plain `http://` page stays available. Once every phone uses HTTPS, set
+`redirect_http = true` in the `[web]` section of `/etc/emberos/emberos.toml`.
+
 ## Security notes
-- The page uses plain HTTP: use it only on your home network. Do not forward port 80 on your
-  router. The service drops connections from public IP addresses regardless.
+- `http://` is not encrypted: use it only on your home network, or switch to HTTPS (above).
+  Do not forward ports 80 or 443 on your router. The service drops connections from public IP
+  addresses regardless.
 - No accounts, no cloud, no telemetry. The page loads nothing from the internet.
-- Settings: `[web]` in `/etc/emberos/emberos.toml` (`port`, `bind`, `max_upload_mib`,
-  `min_free_mib`, `session_days`, `extra_hosts`).
+- Settings: `[web]` in `/etc/emberos/emberos.toml` (`port`, `https_port`,
+  `redirect_http`, `bind`, `max_upload_mib`, `min_free_mib`, `session_days`, `extra_hosts`).

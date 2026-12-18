@@ -43,6 +43,8 @@ require_display = true
 # Local management page (see docs/installation/web-management.md). Defaults shown.
 # bind = "all"            # "all", "localhost", or one IP address
 # port = 80
+# https_port = 443        # HTTPS with the device's own certificate authority (ADR-0011); 0 = off
+# redirect_http = false   # send http:// visitors to https:// (install the certificate on every phone first)
 # max_upload_mib = 4096
 # min_free_mib = 1024     # uploads are refused below this much free storage
 # session_days = 14

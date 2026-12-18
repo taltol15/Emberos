@@ -16,6 +16,15 @@ systemctl daemon-reload
 systemctl start emberos-helper.socket emberos-web
 for _ in $(seq 1 30); do [ -f /run/emberos-web/pairing-code ] && break; sleep 1; done
 [ "$(stat -c '%a %U' /run/emberos-web/pairing-code)" = "600 emberos-web" ]
+# HTTPS with the device CA (ADR-0011), created by the sandboxed service itself
+T=/var/lib/emberos-web/tls
+for _ in $(seq 1 30); do [ -f $T/server.crt ] && break; sleep 1; done
+[ "$(stat -c '%a %U' $T)" = "700 emberos-web" ]
+[ "$(stat -c '%a %U' $T/ca.key)" = "600 emberos-web" ]
+[ "$(stat -c '%a %U' $T/server.key)" = "600 emberos-web" ]
+curl -sf http://127.0.0.1/ca.crt | cmp - $T/ca.crt
+curl -sf --cacert $T/ca.crt https://localhost/api/v1/auth/state >/dev/null
+emberos-webctl ca-fingerprint | grep -q "$(openssl x509 -in $T/ca.crt -noout -fingerprint -sha256 | cut -d= -f2)"
 
 ffmpeg -v error -y -f lavfi -i "testsrc2=s=1280x720:r=30:d=6" -f lavfi -i "sine=f=300:d=6" \
   -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -shortest /root/clip.mp4
@@ -66,6 +75,15 @@ curl -sf -b $J -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' -X P
   -d '{"hostname":"ember-test"}' $B/device/hostname >/dev/null
 [ "$(hostname)" = ember-test ]
 grep -q '^127.0.1.1[[:space:]]ember-test$' /etc/hosts
+# the new name is accepted at once (ProtectHostname=yes would otherwise keep the old one)
+[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: ember-test.local' $B/auth/state)" = 200 ]
+OK=""
+for _ in $(seq 1 20); do
+  if curl -sf --cacert $T/ca.crt --resolve ember-test.local:443:127.0.0.1 \
+      https://ember-test.local/api/v1/auth/state >/dev/null; then OK=yes; break; fi
+  sleep 1
+done
+[ "$OK" = yes ]
 # other users cannot use the helper socket
 if runuser -u emberos -- python3 -c 'import socket; s=socket.socket(socket.AF_UNIX); s.connect("/run/emberos-helper.sock")' 2>/dev/null; then
   echo "emberos user reached the helper socket"; exit 1

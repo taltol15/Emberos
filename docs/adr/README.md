@@ -12,5 +12,6 @@
 | [0008](0008-filesystem-protection.md) | Writable root with minimal writes in V1; overlayfs evaluated | Proposed |
 | [0009](0009-web-stack.md) | aiohttp from Debian and a framework-free web UI | Accepted |
 | [0010](0010-privileged-helper.md) | Socket-activated root helper with a fixed action list | Accepted |
+| [0011](0011-local-https.md) | HTTPS with a certificate authority unique to each device | Accepted |
 
 Template: Context - Decision - Consequences - Validation required.

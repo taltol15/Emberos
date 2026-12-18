@@ -16,6 +16,15 @@ versioning: [SemVer](https://semver.org/).
 - Settings backup: download the schedule, player settings, device name and time zone as a
   JSON file from the System page and restore it on this or another device. The file never
   holds the password, sessions or Wi-Fi passwords, and it is validated strictly on restore.
+- HTTPS (ADR-0011): each device creates its own certificate authority, limited to `.local`
+  names and local addresses, and a server certificate that follows name and address changes.
+  The System page offers the certificate with install steps and its fingerprint
+  (`emberos-webctl ca-fingerprint`, `new-ca`). HTTP stays available; `[web] redirect_http`.
+
+### Fixed (Phase 3)
+- After renaming the device, `<new-name>.local` was refused (421) until the web service
+  restarted: with `ProtectHostname=yes` it kept the old name. The name is now read from
+  `/etc/hostname`.
 
 ### Fixed
 - Web uploads failed to import on the device: the temporary scene directory was created with
