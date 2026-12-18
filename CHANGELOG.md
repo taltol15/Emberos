@@ -23,7 +23,8 @@ versioning: [SemVer](https://semver.org/).
 
 - First start without a network: after 90 seconds offline the device opens a setup Wi-Fi
   network (new random WPA2 password, shown on the TV), lets the owner pick the home Wi-Fi on
-  the System page, and closes it when online or after 30 minutes.
+  the System page, and closes it when online or after 30 minutes. A device that knows a
+  Wi-Fi network waits 15 minutes and gives the radio back after 10.
 
 - Storage view on the System page (free space, scenes by size, delete) and clean-up of
   leftovers of interrupted uploads, also done automatically when the web service starts.

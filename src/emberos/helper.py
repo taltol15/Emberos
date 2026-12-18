@@ -298,7 +298,14 @@ class Helper:
                 devices.append({"device": parts[0], "type": parts[1], "state": parts[2], "connection": parts[3]})
         wifi = next((d for d in devices if d["type"] == "wifi"), None)
         hotspot = bool(wifi and wifi["connection"] == HOTSPOT_CON)
-        return {"available": wifi is not None, "devices": devices, "hotspot": hotspot}
+        saved = 0
+        rc, out = self.run(["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show"], CMD_TIMEOUT)
+        if rc == 0:
+            for line in out.splitlines():
+                parts = split_terse(line)
+                if len(parts) >= 2 and parts[1] in ("802-11-wireless", "wifi") and parts[0] != HOTSPOT_CON:
+                    saved += 1
+        return {"available": wifi is not None, "devices": devices, "hotspot": hotspot, "saved_wifi": saved}
 
     def wifi_scan(self) -> list[dict[str, Any]]:
         out = self._check(

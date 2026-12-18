@@ -6,9 +6,15 @@ Wi-Fi adapter, the web service asks the helper to open a setup network
 the password and the address of this page (http://10.42.0.1). The owner joins it with a
 phone, picks the home Wi-Fi on the System page, and the device switches over.
 
-The setup network closes as soon as the device is online (Wi-Fi or Ethernet) and after
-``max_open`` seconds at the latest. After that time-out it does not reopen until the web
-service restarts (normally: the device is restarted), so it is never left open unattended.
+The setup network closes as soon as the device is online (Wi-Fi or Ethernet).
+
+- A device without any saved Wi-Fi network (first start): it opens after ``offline_after``
+  seconds and closes after ``max_open`` seconds; it then stays closed until the web service
+  restarts (normally: the device is restarted), so it is never left open unattended.
+- A device that knows a Wi-Fi network (router outage, or the device moved house): it opens
+  only after ``known_offline_after`` seconds and closes after ``known_max_open`` seconds, so
+  the radio goes back to retrying the saved networks; it may open again after the next
+  offline period, each time with a new password.
 """
 
 from __future__ import annotations
@@ -35,6 +41,8 @@ class SetupNetwork:
     enabled: bool = True
     offline_after: float = 90.0
     max_open: float = 1800.0
+    known_offline_after: float = 900.0
+    known_max_open: float = 600.0
     clock: Callable[[], float] = time.monotonic
     active: dict[str, Any] | None = None
     started: float = 0.0
@@ -43,6 +51,7 @@ class SetupNetwork:
     networks: list[dict[str, Any]] = field(default_factory=list)
     switching_to: str | None = None
     last_event: str | None = None
+    known: bool = False  # the device has a saved Wi-Fi network
 
     async def _status(self) -> dict[str, Any] | None:
         try:
@@ -54,7 +63,7 @@ class SetupNetwork:
     @staticmethod
     def online(status: dict[str, Any]) -> bool:
         return any(
-            d.get("state") == "connected" and d.get("connection") != HOTSPOT_CON
+            str(d.get("state", "")).startswith("connected") and d.get("connection") != HOTSPOT_CON
             for d in status.get("devices", [])
             if isinstance(d, dict)
         )
@@ -90,8 +99,10 @@ class SetupNetwork:
 
     async def _offline(self, now: float, status: dict[str, Any]) -> None:
         if self.active is not None:
-            if now - self.started >= self.max_open:
-                self.expired = True
+            if now - self.started >= (self.known_max_open if self.known else self.max_open):
+                if not self.known:
+                    self.expired = True
+                self.offline_since = now
                 await self.stop("timeout")
             elif not status.get("hotspot") and self.switching_to is None:
                 # lost (e.g. a failed switch): reopen with a new password
@@ -109,7 +120,8 @@ class SetupNetwork:
         if self.offline_since is None:
             self.offline_since = now
             return
-        if now - self.offline_since < self.offline_after:
+        known = int(status.get("saved_wifi") or 0) > 0
+        if now - self.offline_since < (self.known_offline_after if known else self.offline_after):
             return
         try:
             nets = await self.call("wifi_scan", None)
@@ -125,6 +137,7 @@ class SetupNetwork:
             return
         if isinstance(info, dict) and {"ssid", "password", "address"} <= set(info):
             self.active = {k: str(info[k]) for k in ("ssid", "password", "address")}
+            self.known = known
             self.started = now
             self.last_event = "opened"
             log.info("no network: setup network %s opened", self.active["ssid"])

@@ -151,3 +151,33 @@ async def test_failed_start_retries_later() -> None:
     clock[0] = 200
     await net.step()
     assert net.active is not None
+
+
+async def test_known_network_waits_longer_and_gives_the_radio_back() -> None:
+    """A router outage must not hand the radio to the setup network for long."""
+    net, helper, clock = make()
+    helper.status = {**WIFI_DOWN, "saved_wifi": 1}
+    await net.step()
+    clock[0] = 600  # 10 minutes offline: still waiting for the home network
+    await net.step()
+    assert net.active is None and "hotspot_start" not in helper.calls
+    clock[0] = 905
+    await net.step()
+    assert net.active is not None and net.known
+    helper.status = {**HOTSPOT, "saved_wifi": 1}
+    clock[0] = 905 + 600
+    await net.step()
+    assert net.active is None and not net.expired  # closed so the device retries its network
+    helper.status = {**WIFI_DOWN, "saved_wifi": 1}
+    clock[0] = 905 + 600 + 600
+    await net.step()
+    assert net.active is None
+    clock[0] = 905 + 600 + 905
+    await net.step()
+    assert net.active is not None and helper.calls.count("hotspot_start") == 2
+
+
+def test_connected_externally_counts_as_online() -> None:
+    assert SetupNetwork.online(_status(False, ("wifi", "connected (externally)", "Home")))
+    assert not SetupNetwork.online(_status(True, ("wifi", "connected", "emberos-setup")))
+    assert not SetupNetwork.online(_status(False, ("ethernet", "connecting (getting IP configuration)", "Wired")))

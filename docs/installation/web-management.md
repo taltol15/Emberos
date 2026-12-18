@@ -44,8 +44,13 @@ switches to it; reconnect the phone to your Wi-Fi and open `http://<name>.local`
 password was wrong, the setup network reopens about two minutes later with a new password.
 
 The setup network closes as soon as the device is online (Wi-Fi or Ethernet) and after 30
-minutes at the latest; after that time-out it opens again only after a restart. Turn it off
-with `setup_wifi = false` in `[web]`; `setup_wifi_after` sets the delay (seconds).
+minutes at the latest; after that time-out it opens again only after a restart.
+
+A device that already knows a Wi-Fi network (for example during a router outage, or after
+moving house) waits 15 minutes before it opens the setup network and closes it after 10
+minutes, so it can go back to trying the saved network; it may open it again later, each
+time with a new password. Turn the setup network off with `setup_wifi = false` in `[web]`;
+`setup_wifi_after` sets the first-start delay (seconds).
 
 Not yet tested on hardware: whether the Pi's Wi-Fi needs a country setting before it can
 act as an access point on a fresh image.
