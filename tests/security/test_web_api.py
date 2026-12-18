@@ -387,3 +387,70 @@ async def test_scene_package_export_import(tmp_path: Path, tiny_video: Path) -> 
         assert st == 400 and data["error"]["code"] == "unsupported_video"
         assert not (env.paths.user_scenes_dir / "fake-video").exists()
         assert not any(env.paths.upload_dir.iterdir())
+
+
+async def test_settings_backup_and_restore(tmp_path: Path) -> None:
+    import socket as _socket
+
+    from emberos import helper as H
+    from tests.security.test_helper import FakeRun, make
+
+    rule = {"id": "r1", "name": "Evening", "days": [0], "start": "18:00", "end": "23:00", "action": "stop"}
+    async with web_env(tmp_path) as env:
+        await env.setup()
+        st, _ = await env.req("PUT", "/schedule", {"enabled": True, "rules": [rule]})
+        assert st == 200
+        st, _ = await env.req("PUT", "/player/volume", {"volume": 35})
+        assert st == 200
+        async with env.client.get("/api/v1/settings/backup") as r:
+            assert r.status == 200
+            assert "attachment" in r.headers["Content-Disposition"]
+            saved = json.loads(await r.read())
+        assert saved["schedule"]["rules"][0]["id"] == "r1" and saved["player"]["volume"] == 35
+        assert "device" not in saved  # no helper running
+        text = json.dumps(saved)
+        assert "scrypt" not in text and "csrf" not in text
+
+        # change things, then restore
+        st, _ = await env.req("PUT", "/schedule", {"enabled": False, "rules": []})
+        st, _ = await env.req("PUT", "/player/volume", {"volume": 80})
+        saved["player"]["scene"] = "no-such-scene"
+        saved["device"] = {"timezone": "Asia/Jerusalem", "hostname": "living-room"}
+        st, data = await env.req("POST", "/settings/restore", saved)
+        assert st == 200, data
+        assert "schedule" in data["applied"] and "player.volume" in data["applied"]
+        reasons = {x["item"]: x["reason"] for x in data["skipped"]}
+        assert reasons == {
+            "player.scene": "not_found",
+            "device.timezone": "not_requested",
+            "device.hostname": "not_requested",
+        }
+        st, data = await env.req("GET", "/schedule")
+        assert data["enabled"] and data["rules"][0]["id"] == "r1"
+        st, data = await env.req("GET", "/status")
+        assert data["player"]["user"]["volume"] == 35
+
+        st, data = await env.req("POST", "/settings/restore", {**saved, "admin": {"hash": "x"}})
+        assert st == 400 and data["error"]["code"] == "invalid_backup"
+        st, data = await env.req("POST", "/settings/restore?device=1", saved)
+        assert {x["reason"] for x in data["skipped"] if x["item"].startswith("device.")} == {"helper_unavailable"}
+
+        run = FakeRun({})
+        helper = make(tmp_path / "h", run)
+        path = env.paths.helper_socket
+        path.parent.mkdir(parents=True, exist_ok=True)
+        srv = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+        srv.bind(str(path))
+        srv.listen(4)
+        task = asyncio.create_task(H.serve(helper, srv, idle_exit=30))
+        try:
+            st, data = await env.req("POST", "/settings/restore?device=1", saved)
+            assert st == 200 and "device.timezone" in data["applied"] and "device.hostname" in data["applied"]
+            calls = [" ".join(c) for c in run.calls]
+            assert any("set-timezone Asia/Jerusalem" in c for c in calls), calls
+            assert any("set-hostname living-room" in c for c in calls), calls
+            async with env.client.get("/api/v1/settings/backup") as r:
+                again = json.loads(await r.read())
+            assert set(again["device"]) == {"hostname", "timezone"}
+        finally:
+            task.cancel()

@@ -32,6 +32,8 @@ get `421`.
 | POST | `/jobs/{id}/cancel` | yes | cancel a queued or running import |
 | GET/PUT | `/schedule` | yes | `{enabled, rules[]}`; see `src/emberos/web/scheduler.py` for rule semantics |
 | GET | `/system` | yes | version, address, temperature, throttling, memory, storage, recent activity |
+| GET | `/settings/backup` | yes | settings file (JSON download): schedule, player settings, device name and time zone; no password, sessions or Wi-Fi passwords |
+| POST | `/settings/restore` | yes | body: a settings file. `?device=1` also applies the device name and time zone. Returns `{applied, skipped:[{item, reason}]}`; an invalid file is `400 invalid_backup` and changes nothing |
 | GET | `/device` | yes | hostname, time zone, network devices (through emberos-helper); `available: false` without the helper |
 | GET | `/device/timezones` | yes | list of time zones |
 | POST | `/device/{reboot,poweroff}` | yes | scheduled 3 s later; at most one per minute (`409 busy`) |

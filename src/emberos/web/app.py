@@ -34,7 +34,7 @@ from ..scenes.library import SceneLibrary
 from ..scenes.manifest import AUDIO_EXTS, CATEGORIES, VIDEO_EXTS, ManifestError, ensure_inside, load_scene
 from ..systemd import notify
 from ..tools import import_scene
-from . import auth, scheduler
+from . import auth, backup, scheduler
 from .db import Database
 from .jobs import ImportManager
 from .player import PlayerClient, PlayerCommandError, PlayerUnavailable
@@ -813,6 +813,86 @@ async def index(request: web.Request) -> web.StreamResponse:
 # ---------------------------------------------------------------- app
 
 
+# ---------------------------------------------------------------- settings backup
+
+
+async def settings_backup(request: web.Request) -> web.Response:
+    s = st(request)
+    enabled, rules = load_schedule(s)
+    try:
+        user = (await s.player.call("status")).get("user")
+    except (PlayerUnavailable, PlayerCommandError):
+        user = None
+    try:
+        device: Any = await call_helper(request, "info")
+    except ApiError:
+        device = None
+    data = backup.build_backup({"enabled": enabled, "rules": [r.to_json() for r in rules]}, user, device)
+    host = re.sub(r"[^a-z0-9-]", "", str((device or {}).get("hostname") or socket.gethostname()).lower())[:63]
+    name = f"emberos-settings-{host or 'device'}-{datetime.now().strftime('%Y%m%d')}.json"
+    s.db.audit("settings_backup")
+    return web.json_response(
+        data,
+        dumps=lambda o: json.dumps(o, indent=2, ensure_ascii=False),
+        headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"},
+    )
+
+
+async def settings_restore(request: web.Request) -> web.Response:
+    s = st(request)
+    raw = await json_body(request)
+    with_device = request.query.get("device") == "1"
+    try:
+        plan = backup.parse_backup(raw)
+    except backup.BackupError as exc:
+        raise ApiError(400, "invalid_backup", str(exc)) from exc
+    applied: list[str] = []
+    skipped: list[dict[str, str]] = []
+
+    if plan.schedule is not None:
+        enabled, rules = plan.schedule
+        s.db.set_setting("schedule", {"enabled": enabled, "rules": [r.to_json() for r in rules]})
+        applied.append("schedule")
+    player_cmds = [
+        ("volume", "volume", {"volume": plan.player.get("volume")}),
+        ("muted", "mute", {"muted": plan.player.get("muted")}),
+        ("fit", "fit", {"fit": plan.player.get("fit")}),
+    ]
+    for key, cmd, args in player_cmds:
+        if key not in plan.player:
+            continue
+        try:
+            await call_player(request, cmd, args)
+            applied.append(f"player.{key}")
+        except ApiError as exc:
+            skipped.append({"item": f"player.{key}", "reason": exc.code})
+    if "scene" in plan.player:
+        await asyncio.to_thread(s.library.refresh)
+        if s.library.get(plan.player["scene"]) is None:
+            skipped.append({"item": "player.scene", "reason": "not_found"})
+        else:
+            try:
+                await call_player(request, "scene", {"id": plan.player["scene"]})
+                applied.append("player.scene")
+            except ApiError as exc:
+                skipped.append({"item": "player.scene", "reason": exc.code})
+    for key, cmd in (("timezone", "set_timezone"), ("hostname", "set_hostname")):
+        if key not in plan.device:
+            continue
+        if not with_device:
+            skipped.append({"item": f"device.{key}", "reason": "not_requested"})
+            continue
+        try:
+            await call_helper(request, cmd, {key: plan.device[key]})
+            applied.append(f"device.{key}")
+        except ApiError as exc:
+            skipped.append({"item": f"device.{key}", "reason": exc.code})
+    s.db.audit("settings_restore", ",".join(applied)[:200] or "nothing")
+    if plan.schedule is not None and s.scheduler is not None:
+        await s.scheduler.tick()
+    return web.json_response({"ok": True, "applied": applied, "skipped": skipped})
+
+
 def create_app(state: WebState) -> web.Application:
     hosts = lambda: default_hosts() | state.extra_hosts  # noqa: E731 - hostname can change at runtime
     app = web.Application(
@@ -845,6 +925,8 @@ def create_app(state: WebState) -> web.Application:
     r.add_get("/api/v1/schedule", schedule_get)
     r.add_put("/api/v1/schedule", schedule_put)
     r.add_get("/api/v1/system", system)
+    r.add_get("/api/v1/settings/backup", settings_backup)
+    r.add_post("/api/v1/settings/restore", settings_restore)
     r.add_get("/api/v1/device", device_get)
     r.add_get("/api/v1/device/timezones", device_timezones)
     r.add_post("/api/v1/device/{action}", device_power)

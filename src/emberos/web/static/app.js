@@ -744,6 +744,7 @@ function systemView() {
   root.append(
     h("h2", { text: t("device") }), deviceSection(),
     h("h2", { text: "Wi-Fi" }), wifiSection(),
+    h("h2", { text: t("backup_title") }), backupSection(),
     h("h2", { text: t("security") }), h("section", { class: "card" }, form, h("p", { class: "note", text: t("http_note") })),
     h("h2", { text: t("language") }), h("section", { class: "card" }, langSwitch()),
     h("section", { class: "card row" }, restart, logout),
@@ -785,6 +786,50 @@ function deviceSection() {
     );
   })();
   return box;
+}
+
+function backupSection() {
+  const file = h("input", { type: "file", accept: ".json,application/json", id: "restore-file" });
+  const withDevice = h("input", { type: "checkbox", id: "restore-device" });
+  const result = h("div", { "aria-live": "polite" });
+  const restore = h("button", {
+    text: t("restore_submit"),
+    onclick: async () => {
+      result.replaceChildren();
+      const f = file.files[0];
+      if (!f) return;
+      if (f.size > 60000) { result.append(h("p", { class: "error", text: t("err_invalid_backup", { msg: t("err_too_large") }) })); return; }
+      let data;
+      try { data = JSON.parse(await f.text()); } catch {
+        result.append(h("p", { class: "error", text: t("err_invalid_backup", { msg: "JSON" }) }));
+        return;
+      }
+      if (!confirm(t("restore_confirm"))) return;
+      try {
+        const r = await api("POST", `/settings/restore${withDevice.checked ? "?device=1" : ""}`, data);
+        toast(t("restore_done"));
+        result.append(h("p", { class: "muted", text: t("restore_applied", { n: r.applied.length }) }));
+        if (r.skipped.length) {
+          result.append(h("ul", { class: "log" }, r.skipped.map((x) => {
+            const reason = t(`restore_skip_${x.reason}`);
+            const key = `restore_item_${x.item.replace(".", "_")}`;
+            const item = t(key) === key ? x.item : t(key);
+            return h("li", {}, h("bdi", { text: item }), ": ",
+              h("bdi", { text: reason === `restore_skip_${x.reason}` ? x.reason : reason }));
+          })));
+        }
+      } catch (e) {
+        result.append(h("p", { class: "error", text: errText(e) }));
+      }
+    },
+  });
+  return h("section", { class: "card" },
+    h("p", { class: "muted", text: t("backup_intro") }),
+    h("div", { class: "row" }, h("a", { class: "btn", href: "/api/v1/settings/backup", download: "", text: t("backup_download") })),
+    h("label", { for: "restore-file", text: t("restore_file") }), file,
+    h("label", { class: "check" }, withDevice, t("restore_device")),
+    h("div", { class: "row" }, restore),
+    result);
 }
 
 function wifiSection() {

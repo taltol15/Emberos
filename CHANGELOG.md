@@ -13,6 +13,9 @@ versioning: [SemVer](https://semver.org/).
   device from the upload page. Imports are checked strictly (see
   docs/architecture/scene-format.md) and a scene with the same ID is replaced only after
   confirmation.
+- Settings backup: download the schedule, player settings, device name and time zone as a
+  JSON file from the System page and restore it on this or another device. The file never
+  holds the password, sessions or Wi-Fi passwords, and it is validated strictly on restore.
 
 ### Fixed
 - Web uploads failed to import on the device: the temporary scene directory was created with
