@@ -6,6 +6,10 @@ versioning: [SemVer](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- Web uploads failed to import on the device: the temporary scene directory was created with
+  the setgid bit, which `RestrictSUIDSGID=yes` in `emberos-web.service` refuses (EPERM). The
+  directory now inherits setgid from the scene library. A new CI test runs the web service
+  under a real systemd to catch sandbox problems (`tests/integration/systemd-container-test.sh`).
 - TV power: a command the display did not acknowledge was reported as sent (cec-ctl exits 0
   on NACK). Delivery is now read from the transmit status; displays without a CEC address
   (most computer monitors) are reported as such, with a translated explanation.

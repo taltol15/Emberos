@@ -501,7 +501,9 @@ def run(
     library.mkdir(parents=True, exist_ok=True)
     tmp = library / f".{ns.id}.import"
     shutil.rmtree(tmp, ignore_errors=True)
-    tmp.mkdir(mode=0o2770 if os.geteuid() != 0 else 0o755)
+    # No setgid bit here: the service runs with RestrictSUIDSGID=yes (EPERM). New directories
+    # inherit setgid and group emberos from the library directory (2770) instead.
+    tmp.mkdir(mode=0o770 if os.geteuid() != 0 else 0o755)
     try:
         video = tmp / "video.mp4"
         say(

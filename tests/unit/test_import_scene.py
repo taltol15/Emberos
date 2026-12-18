@@ -100,3 +100,44 @@ def test_progress_and_cancel(tiny_video: Path, tmp_path: Path, monkeypatch: pyte
         run(ImportOptions(video=tiny_video, id="gone", crossfade=0.5), out, cancel=cancel, say=lambda _m: None)
     assert not (out / "gone").exists()
     assert not any(p.name.startswith(".") for p in out.iterdir())
+
+
+def test_import_as_service_user_without_setgid_modes(
+    tiny_video: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """emberos-web runs with RestrictSUIDSGID=yes: any setuid/setgid mode fails with EPERM.
+
+    Simulate that sandbox and a non-root user; the import must still work, relying on
+    the library directory's setgid bit for group inheritance.
+    """
+    import errno
+    import os
+    import stat
+
+    real_mkdir, real_chmod = os.mkdir, os.chmod
+
+    def guard(mode: int, path: object) -> None:
+        if mode & (stat.S_ISUID | stat.S_ISGID):
+            raise PermissionError(errno.EPERM, "Operation not permitted (RestrictSUIDSGID)", str(path))
+
+    def mkdir(path, mode=0o777, *a, **kw):  # type: ignore[no-untyped-def]
+        guard(mode, path)
+        return real_mkdir(path, mode, *a, **kw)
+
+    def chmod(path, mode, *a, **kw):  # type: ignore[no-untyped-def]
+        guard(mode, path)
+        return real_chmod(path, mode, *a, **kw)
+
+    out = tmp_path / "scenes"
+    out.mkdir()
+    out.chmod(0o2770)  # as the installer creates it (set before the guard is active)
+    monkeypatch.setattr(os, "mkdir", mkdir)
+    monkeypatch.setattr(os, "chmod", chmod)
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
+    monkeypatch.setenv("EMBEROS_ROOT", str(tmp_path / "root"))
+    rc = main([str(tiny_video), "--id", "svc-fire", "--crossfade", "0.5", "--preset", "ultrafast", "--out", str(out)])
+    assert rc == 0
+    scene_dir = out / "svc-fire"
+    assert load_scene(scene_dir).id == "svc-fire"
+    assert scene_dir.stat().st_mode & stat.S_ISGID  # inherited from the library directory
+    assert stat.S_IMODE((scene_dir / "video.mp4").stat().st_mode) & 0o060 == 0o060  # group can read/delete

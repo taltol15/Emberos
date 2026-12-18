@@ -34,4 +34,5 @@ cat $R/run/emberos-web/pairing-code      # setup code; then open http://localhos
 | unit / security | `tests/unit`, `tests/security` | logic, validation, recovery state machine (fake player) |
 | integration | `tests/integration` (real mpv, null output) | IPC protocol, looping, crash/freeze recovery with a real process |
 | installer | `tests/integration/installer-container-test.sh` (Debian Trixie container) | installer idempotency, backups, uninstall |
+| web under systemd | `tests/integration/systemd-container-test.sh` (privileged container, systemd as PID 1) | the web unit's sandbox, setup, upload, import, delete |
 | hardware | `scripts/diagnostics/hardware-validation.sh` on a Pi | everything about decoding, HDMI, audio, loops, thermals |

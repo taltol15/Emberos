@@ -57,6 +57,8 @@ jobs:
         with:
           persist-credentials: false
       - run: docker run --rm -v "$PWD:/src:ro" debian:trixie bash /src/tests/integration/installer-container-test.sh
+      - name: web service under real systemd (sandbox, setup, upload, import)
+        run: bash tests/integration/systemd-container-test.sh
 
   tarball:
     name: installer tarball
