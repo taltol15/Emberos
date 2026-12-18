@@ -16,6 +16,8 @@ versioning: [SemVer](https://semver.org/).
 - `emberos-bench` routes audio to the same HDMI ALSA device as the player service.
 
 ### Added
+- `emberos-import`: re-encode your own video to the Pi 4 profile, build a crossfade loop,
+  optionally replace the audio, and install it as a user scene.
 - `emberos-bench --matrix` (Raspberry Pi 4 vo/hwdec candidate matrix) and `--mpv-arg`.
 - Phase 0: product requirements, architecture, threat model, ADRs 0001-0008, risk register,
   hardware test plan, benchmark methodology, media and compliance plans.

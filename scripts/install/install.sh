@@ -148,7 +148,7 @@ ln -sfn "releases/$EMBEROS_VERSION" "$PREFIX/current.new"
 mv -T "$PREFIX/current.new" "$PREFIX/current"
 log "application installed: $REL"
 
-for tool in emberctl:cli emberos-diag:diagnostics emberos-bench:bench; do
+for tool in emberctl:cli emberos-diag:diagnostics emberos-bench:bench emberos-import:tools.import_scene; do
   name="${tool%%:*}"; mod="${tool##*:}"
   cat > "/usr/local/bin/$name" <<WRAP
 #!/bin/sh

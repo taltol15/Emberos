@@ -38,7 +38,7 @@ if [ -f /etc/emberos/appliance-display ]; then
   rm -f /etc/systemd/journald.conf.d/50-emberos.conf /etc/emberos/appliance-display
 fi
 
-rm -f /usr/local/bin/emberctl /usr/local/bin/emberos-diag /usr/local/bin/emberos-bench
+rm -f /usr/local/bin/emberctl /usr/local/bin/emberos-diag /usr/local/bin/emberos-bench /usr/local/bin/emberos-import
 rm -rf /opt/emberos
 log "application removed"
 

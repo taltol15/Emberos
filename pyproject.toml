@@ -20,6 +20,7 @@ emberctl = "emberos.cli:main"
 emberos-playerd = "emberos.daemon:main"
 emberos-diag = "emberos.diagnostics:main"
 emberos-bench = "emberos.bench:main"
+emberos-import = "emberos.tools.import_scene:main"
 
 [tool.setuptools.dynamic]
 version = { attr = "emberos.__version__" }
