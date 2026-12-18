@@ -10,5 +10,6 @@
 | [0006](0006-image-build-pi-gen.md) | Image build with pinned pi-gen + shared installer | Accepted |
 | [0007](0007-media-distribution.md) | Media distribution outside git | Accepted |
 | [0008](0008-filesystem-protection.md) | Writable root with minimal writes in V1; overlayfs evaluated | Proposed |
+| [0009](0009-web-stack.md) | aiohttp from Debian and a framework-free web UI | Accepted |
 
 Template: Context - Decision - Consequences - Validation required.

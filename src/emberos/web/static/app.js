@@ -1,0 +1,710 @@
+// EmberOS web UI. No framework, no external assets; all text is inserted with textContent.
+import { DAY_ORDER, currentLanguage, detectLanguage, setLanguage, t } from "./i18n.js";
+
+const S = { csrf: null, setupRequired: false, authenticated: false, timers: [], scenes: [], status: null };
+
+// ------------------------------------------------------------------ helpers
+
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k === "text") el.textContent = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "value") {
+      // as an attribute too, so form.reset() returns to it
+      if (tag === "input") el.setAttribute("value", String(v));
+      el.value = v;
+    }
+    else if (k === "checked") el.checked = !!v;
+    else el.setAttribute(k, v === true ? "" : String(v));
+  }
+  for (const kid of kids.flat()) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+
+const ICONS = {
+  play: "M8 5v14l11-7z",
+  pause: "M7 5h4v14H7zM13 5h4v14h-4z",
+  stop: "M6 6h12v12H6z",
+  vol: "M4 9v6h4l5 4V5L8 9H4zm12.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4z",
+  mute: "M4 9v6h4l5 4V5L8 9H4zm15.6 3 2.1-2.1-1.4-1.4-2.1 2.1-2.1-2.1-1.4 1.4 2.1 2.1-2.1 2.1 1.4 1.4 2.1-2.1 2.1 2.1 1.4-1.4z",
+};
+function icon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS(ns, "path");
+  p.setAttribute("d", ICONS[name]);
+  svg.append(p);
+  return svg;
+}
+
+class ApiError extends Error {
+  constructor(status, code, message, extra) {
+    super(message || code);
+    this.status = status;
+    this.code = code;
+    this.extra = extra || {};
+  }
+}
+
+async function api(method, path, body) {
+  const headers = {};
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (method !== "GET" && S.csrf) headers["X-CSRF-Token"] = S.csrf;
+  let resp;
+  try {
+    resp = await fetch(`/api/v1${path}`, {
+      method, headers, credentials: "same-origin",
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(0, "network", "");
+  }
+  let data = null;
+  try { data = await resp.json(); } catch { data = null; }
+  if (!resp.ok) {
+    const err = (data && data.error) || {};
+    if (resp.status === 401 && S.authenticated) { S.authenticated = false; route(); }
+    throw new ApiError(resp.status, err.code || "generic", err.message, err);
+  }
+  return data;
+}
+
+function errText(e) {
+  if (!(e instanceof ApiError)) return t("err_generic");
+  const key = `err_${e.code}`;
+  const txt = t(key, { s: e.extra.retry_after || "", msg: e.message || "" });
+  return txt === key ? (e.message || t("err_generic")) : txt;
+}
+
+let toastTimer = null;
+function toast(msg, bad = false) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.className = bad ? "toast bad" : "toast";
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 3500);
+}
+
+function every(ms, fn) {
+  const id = setInterval(fn, ms);
+  S.timers.push(id);
+}
+function clearTimers() {
+  S.timers.forEach(clearInterval);
+  S.timers = [];
+}
+
+function debounce(fn, ms) {
+  let id = null;
+  return (...a) => { clearTimeout(id); id = setTimeout(() => fn(...a), ms); };
+}
+
+function sceneName(sc) {
+  if (!sc) return "";
+  const tr = sc.translations && sc.translations[currentLanguage()];
+  return (tr && tr.name) || sc.name;
+}
+
+function fmtUptime(s) {
+  if (s == null) return "–";
+  const d = Math.floor(s / 86400), hh = Math.floor((s % 86400) / 3600), mm = Math.floor((s % 3600) / 60);
+  return d ? `${d} ${t("days_short")} ${hh} ${t("hours")}` : `${hh} ${t("hours")} ${mm} ${t("minutes")}`;
+}
+
+function fmtTime(iso) {
+  try {
+    return new Date(iso).toLocaleString(currentLanguage() === "he" ? "he-IL" : undefined,
+      { weekday: "short", hour: "2-digit", minute: "2-digit" });
+  } catch { return iso; }
+}
+
+function translateStatic() {
+  document.querySelectorAll("[data-t]").forEach((el) => { el.textContent = t(el.dataset.t); });
+}
+
+// ------------------------------------------------------------------ auth views
+
+function authShell(titleKey, ...content) {
+  const logo = document.querySelector(".logo").cloneNode(true);
+  logo.setAttribute("class", "logo-big");
+  return h("section", { class: "auth" },
+    logo,
+    h("h1", { text: t(titleKey) }),
+    h("p", { class: "tag", text: t("app_tagline") }),
+    h("div", { class: "card" }, ...content),
+    h("p", { class: "note", text: t("http_note") }),
+    langSwitch(),
+  );
+}
+
+function langSwitch() {
+  const sel = h("select", { "aria-label": t("language"), onchange: (e) => { setLanguage(e.target.value); translateStatic(); route(); } },
+    h("option", { value: "he", text: "עברית" }), h("option", { value: "en", text: "English" }));
+  sel.value = currentLanguage();
+  return h("div", { class: "row", style: null }, h("label", { text: t("language") }), sel);
+}
+
+function setupView() {
+  const err = h("div", { class: "error", role: "alert" });
+  const code = h("input", { type: "text", class: "code", inputmode: "numeric", autocomplete: "one-time-code", maxlength: "7", required: true, id: "code" });
+  const pw = h("input", { type: "password", autocomplete: "new-password", required: true, minlength: "8", id: "pw" });
+  const pw2 = h("input", { type: "password", autocomplete: "new-password", required: true, id: "pw2" });
+  const submit = h("button", { class: "primary", type: "submit", text: t("setup_submit") });
+  const form = h("form", {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      err.textContent = "";
+      if (pw.value !== pw2.value) { err.textContent = t("err_password_mismatch"); return; }
+      submit.disabled = true;
+      try {
+        const r = await api("POST", "/auth/setup", { code: code.value, password: pw.value });
+        S.csrf = r.csrf; S.authenticated = true; S.setupRequired = false;
+        location.hash = "#/";
+        route();
+      } catch (ex) { err.textContent = errText(ex); } finally { submit.disabled = false; }
+    },
+  },
+    h("p", { class: "muted", text: t("setup_intro") }),
+    h("label", { for: "code", text: t("setup_code") }), code,
+    h("label", { for: "pw", text: t("password_new") }), pw,
+    h("div", { class: "hint", text: t("password_hint") }),
+    h("label", { for: "pw2", text: t("password_repeat") }), pw2,
+    err, h("div", { class: "row" }, submit));
+  return authShell("setup_title", form);
+}
+
+function loginView() {
+  const err = h("div", { class: "error", role: "alert" });
+  const pw = h("input", { type: "password", autocomplete: "current-password", required: true, id: "pw" });
+  const submit = h("button", { class: "primary", type: "submit", text: t("login_submit") });
+  const form = h("form", {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      err.textContent = "";
+      submit.disabled = true;
+      try {
+        const r = await api("POST", "/auth/login", { password: pw.value });
+        S.csrf = r.csrf; S.authenticated = true;
+        route();
+      } catch (ex) { err.textContent = errText(ex); } finally { submit.disabled = false; }
+    },
+  }, h("label", { for: "pw", text: t("password") }), pw, err, h("div", { class: "row" }, submit));
+  return authShell("login_title", form);
+}
+
+// ------------------------------------------------------------------ home
+
+function stateLabel(st) {
+  if (!st || st.available === false) return t("player_unavailable");
+  return t(`state_${st.state}`);
+}
+
+function updateTop(st) {
+  const el = document.getElementById("top-status");
+  el.replaceChildren();
+  if (!st) return;
+  const cls = !st || st.available === false ? "unavailable" : st.state;
+  const sc = st.scene ? S.scenes.find((x) => x.id === st.scene.id) || st.scene : null;
+  el.append(h("span", { class: `state-dot ${cls}` }), `${stateLabel(st)}${sc ? " · " + sceneName(sc) : ""}`);
+}
+
+function homeView() {
+  const root = h("div");
+  const art = h("img", { class: "art", alt: "" });
+  const title = h("div", { class: "title" });
+  const sub = h("div", { class: "muted" });
+  const playBtn = h("button", { class: "icon primary", "aria-label": t("play") });
+  const stopBtn = h("button", { class: "icon", "aria-label": t("stop"), title: t("stop") }, icon("stop"));
+  const muteBtn = h("button", { class: "icon", "aria-label": t("mute") });
+  const vol = h("input", { type: "range", min: "0", max: "100", step: "1", "aria-label": t("volume") });
+  const volOut = h("output");
+  let dragging = false;
+  const fitSeg = h("div", { class: "seg", role: "group", "aria-label": t("fit") });
+  const tvRow = h("div", { class: "row" });
+  const notice = h("div", { class: "note", hidden: true });
+  const grid = h("div", { class: "grid" });
+  const invalid = h("div");
+
+  ["fit", "fill", "stretch"].forEach((f) => fitSeg.append(h("button", {
+    "data-fit": f, text: t(`fit_${f}`),
+    onclick: () => act(() => api("PUT", "/player/fit", { fit: f })),
+  })));
+
+  async function act(fn, okMsg) {
+    try { await fn(); if (okMsg) toast(okMsg); await refresh(); } catch (e) { toast(errText(e), true); }
+  }
+
+  playBtn.addEventListener("click", () => {
+    const p = S.status && S.status.player;
+    act(() => api("POST", p && p.state === "playing" ? "/player/pause" : "/player/play"));
+  });
+  stopBtn.addEventListener("click", () => act(() => api("POST", "/player/stop")));
+  muteBtn.addEventListener("click", () => act(() => api("PUT", "/player/mute", { muted: "toggle" })));
+  const sendVol = debounce((v) => api("PUT", "/player/volume", { volume: v }).catch((e) => toast(errText(e), true)), 200);
+  vol.addEventListener("input", () => { dragging = true; volOut.textContent = vol.value; sendVol(Number(vol.value)); });
+  vol.addEventListener("change", () => { setTimeout(() => { dragging = false; }, 800); });
+
+  const now = h("section", { class: "card now" }, art, h("div", { class: "body" },
+    title, sub, notice,
+    h("div", { class: "controls" }, playBtn, stopBtn, muteBtn, h("div", { class: "grow" })),
+    h("div", { class: "volume" }, h("span", { class: "muted", text: t("volume") }), vol, volOut),
+    h("div", { class: "row", style: null }, h("span", { class: "muted", text: t("fit") }), fitSeg),
+    tvRow));
+  root.append(now, h("h2", { text: t("scenes_title") }), grid, invalid);
+
+  function renderNow() {
+    const st = S.status && S.status.player;
+    updateTop(st);
+    const avail = st && st.available !== false;
+    const sc = avail && st.scene ? S.scenes.find((x) => x.id === st.scene.id) : null;
+    title.textContent = sc ? sceneName(sc) : (avail && st.scene ? st.scene.name : "—");
+    sub.replaceChildren(h("span", { class: `state-dot ${avail ? st.state : "unavailable"}` }), stateLabel(st));
+    if (sc && sc.preview) { const src = `/api/v1/scenes/${encodeURIComponent(sc.id)}/preview`; if (art.getAttribute("src") !== src) art.src = src; }
+    else art.removeAttribute("src");
+    notice.hidden = !(avail && st.fallback_active);
+    notice.textContent = t("fallback_active");
+    const playing = avail && st.state === "playing";
+    playBtn.replaceChildren(icon(playing ? "pause" : "play"));
+    playBtn.setAttribute("aria-label", t(playing ? "pause" : "play"));
+    playBtn.title = t(playing ? "pause" : "play");
+    [playBtn, stopBtn, muteBtn, vol].forEach((b) => { b.disabled = !avail; });
+    if (avail) {
+      const muted = st.user.muted;
+      muteBtn.replaceChildren(icon(muted ? "mute" : "vol"));
+      muteBtn.setAttribute("aria-label", t(muted ? "unmute" : "mute"));
+      muteBtn.title = t(muted ? "unmute" : "mute");
+      if (!dragging) { vol.value = st.user.volume; volOut.textContent = st.user.volume; }
+      const fit = st.user.video_fit || "fit";
+      fitSeg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.fit === fit)));
+      const pc = st.display && st.display.power_control;
+      tvRow.replaceChildren();
+      if (pc && pc.available) {
+        tvRow.append(h("span", { class: "muted", text: t("tv") }),
+          h("button", { text: t("tv_on"), onclick: () => tvPower("on") }),
+          h("button", { text: t("tv_standby"), onclick: () => tvPower("standby") }));
+      }
+    }
+    grid.querySelectorAll(".scene").forEach((c) => c.classList.toggle("active", avail && c.dataset.id === st.desired_scene));
+  }
+
+  async function tvPower(p) {
+    try {
+      const r = await api("POST", `/display/${p}`);
+      toast(r.sent ? t("tv_sent") : `${t("tv_failed")}: ${r.message || ""}`, !r.sent);
+    } catch (e) { toast(errText(e), true); }
+  }
+
+  function renderScenes(data) {
+    grid.replaceChildren();
+    if (!data.scenes.length) grid.append(h("p", { class: "muted", text: t("no_scenes") }));
+    for (const sc of data.scenes) {
+      const badges = [];
+      if (sc.user) badges.push(h("span", { class: "badge accent", text: t("user_scene") }));
+      if (sc.category === "test") badges.push(h("span", { class: "badge", text: t("test_scene") }));
+      else if (sc.synthetic) badges.push(h("span", { class: "badge", text: t("synthetic") }));
+      const playIt = () => act(() => api("POST", `/scenes/${encodeURIComponent(sc.id)}/activate`));
+      const thumb = sc.preview
+        ? h("button", { class: "thumb", "aria-label": `${t("scene_play")} ${sceneName(sc)}`, onclick: playIt },
+          h("img", { class: "thumb", src: `/api/v1/scenes/${encodeURIComponent(sc.id)}/preview`, alt: "", loading: "lazy" }))
+        : h("button", { class: "thumb", "aria-label": `${t("scene_play")} ${sceneName(sc)}`, onclick: playIt });
+      const actions = h("div", { class: "actions" }, h("button", { text: t("scene_play"), onclick: playIt }));
+      if (sc.user) {
+        actions.append(h("button", {
+          class: "danger", text: t("scene_delete"),
+          onclick: () => {
+            if (!confirm(t("scene_delete_confirm", { name: sceneName(sc) }))) return;
+            act(async () => { await api("DELETE", `/scenes/${encodeURIComponent(sc.id)}`); await loadScenes(); });
+          },
+        }));
+      }
+      grid.append(h("article", { class: "scene", "data-id": sc.id }, thumb,
+        h("div", { class: "meta" }, h("div", { class: "name" }, sceneName(sc), ...badges), actions)));
+    }
+    invalid.replaceChildren();
+    if (data.invalid.length) {
+      invalid.append(h("p", { class: "muted", text: t("invalid_scenes") }),
+        h("ul", { class: "log" }, data.invalid.map((x) => h("li", { text: `${x.path}: ${x.error}` }))));
+    }
+  }
+
+  async function loadScenes() {
+    const data = await api("GET", "/scenes");
+    S.scenes = data.scenes;
+    renderScenes(data);
+  }
+
+  async function refresh() {
+    try { S.status = await api("GET", "/status"); } catch (e) { S.status = { player: { available: false } }; }
+    renderNow();
+  }
+
+  (async () => {
+    try { await loadScenes(); } catch (e) { toast(errText(e), true); }
+    await refresh();
+  })();
+  every(3000, refresh);
+  return root;
+}
+
+// ------------------------------------------------------------------ upload
+
+function jobsBox() {
+  const box = h("section", { class: "card" }, h("h2", { text: t("jobs_title") }));
+  const list = h("div");
+  box.append(list);
+  box.hidden = true;
+  async function load() {
+    let data;
+    try { data = await api("GET", "/jobs"); } catch { return; }
+    box.hidden = !data.jobs.length;
+    list.replaceChildren(...data.jobs.map((j) => {
+      const active = j.state === "queued" || j.state === "running";
+      const bar = h("div", { class: "bar" }, h("i"));
+      bar.firstChild.style.width = `${Math.round((j.state === "done" ? 1 : j.progress) * 100)}%`;
+      const label = j.state === "running" ? `${t("stage_" + j.stage)} ${Math.round(j.progress * 100)}%` : t(`job_${j.state}`);
+      return h("div", { class: "job" },
+        h("div", { class: "row spread" }, h("strong", { text: j.name }), h("span", { class: j.state === "failed" ? "bad" : "muted", text: label })),
+        active ? bar : null,
+        j.error ? h("div", { class: "error", text: j.error }) : null,
+        active ? h("div", { class: "row" }, h("button", {
+          text: t("job_cancel"),
+          onclick: async () => { try { await api("POST", `/jobs/${j.id}/cancel`); load(); } catch (e) { toast(errText(e), true); } },
+        })) : null);
+    }));
+  }
+  load();
+  every(2000, load);
+  return { box, load };
+}
+
+function uploadView() {
+  const err = h("div", { class: "error", role: "alert" });
+  const video = h("input", { type: "file", accept: "video/*,.mkv,.mov,.mp4,.m4v,.webm,.avi,.mts,.ts", required: true, id: "video" });
+  const name = h("input", { type: "text", maxlength: "80", required: true, id: "name" });
+  const start = h("input", { type: "number", min: "0", step: "1", value: "0", id: "start" });
+  const duration = h("input", { type: "number", min: "2", max: "1800", step: "1", value: "60", id: "duration" });
+  const crossfade = h("input", { type: "number", min: "0", max: "10", step: "0.5", value: "1.5", id: "crossfade" });
+  const audio = h("input", { type: "file", accept: "audio/*,.flac,.ogg,.opus,.m4a,.mp3,.wav", id: "audio" });
+  const noAudio = h("input", { type: "checkbox", id: "noaudio" });
+  const gain = h("input", { type: "number", min: "-20", max: "20", step: "1", value: "0", id: "gain" });
+  const license = h("select", { id: "license" },
+    h("option", { value: "LicenseRef-personal-use", text: t("license_personal") }),
+    h("option", { value: "CC0-1.0", text: "CC0 1.0" }),
+    h("option", { value: "CC-BY-4.0", text: "CC BY 4.0" }),
+    h("option", { value: "CC-BY-SA-4.0", text: "CC BY-SA 4.0" }));
+  const creator = h("input", { type: "text", maxlength: "100", id: "creator" });
+  const source = h("input", { type: "url", maxlength: "500", id: "source", placeholder: "https://" });
+  const play = h("input", { type: "checkbox", id: "play", checked: true });
+  const bar = h("div", { class: "bar", hidden: true }, h("i"));
+  const progress = h("div", { class: "muted" });
+  const submit = h("button", { class: "primary", type: "submit", text: t("upload_submit") });
+  const jobs = jobsBox();
+
+  video.addEventListener("change", () => {
+    if (!name.value && video.files[0]) name.value = video.files[0].name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").slice(0, 80);
+  });
+
+  const form = h("form", {
+    onsubmit: (e) => {
+      e.preventDefault();
+      err.textContent = "";
+      if (!video.files[0]) return;
+      const dur = Number(duration.value) || 60;
+      // the loop seam needs a segment at least three times the crossfade
+      const xf = Math.min(Number(crossfade.value) || 0, Math.floor((dur / 3) * 2) / 2);
+      if (xf !== Number(crossfade.value)) crossfade.value = String(xf);
+      const meta = {
+        name: name.value.trim(), start: Number(start.value) || 0, duration: dur,
+        crossfade: xf, audio_gain: Number(gain.value) || 0, no_audio: noAudio.checked,
+        license: license.value, creator: creator.value.trim() || null, source_url: source.value.trim() || null,
+        play: play.checked,
+      };
+      const fd = new FormData();
+      fd.append("meta", new Blob([JSON.stringify(meta)], { type: "application/json" }));
+      fd.append("video", video.files[0]);
+      if (audio.files[0]) fd.append("audio", audio.files[0]);
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/v1/uploads");
+      xhr.setRequestHeader("X-CSRF-Token", S.csrf || "");
+      bar.hidden = false;
+      submit.disabled = true;
+      xhr.upload.onprogress = (ev) => {
+        if (!ev.lengthComputable) return;
+        const pct = Math.round((ev.loaded / ev.total) * 100);
+        bar.firstChild.style.width = `${pct}%`;
+        progress.textContent = t("upload_sending", { pct });
+      };
+      xhr.onload = () => {
+        submit.disabled = false;
+        let data = null;
+        try { data = JSON.parse(xhr.responseText); } catch { data = null; }
+        if (xhr.status === 202) {
+          progress.textContent = `${t("upload_done")} ${t("upload_hint_time")}`;
+          form.reset();
+          play.checked = true;
+          jobs.load();
+        } else {
+          const er = (data && data.error) || {};
+          err.textContent = errText(new ApiError(xhr.status, er.code || "generic", er.message, er));
+          bar.hidden = true;
+          progress.textContent = "";
+        }
+      };
+      xhr.onerror = () => { submit.disabled = false; err.textContent = t("err_network"); bar.hidden = true; };
+      xhr.send(fd);
+    },
+  },
+    h("label", { for: "video", text: t("upload_video") }), video,
+    h("label", { for: "name", text: t("upload_name") }), name,
+    h("div", { class: "two" },
+      h("div", {}, h("label", { for: "start", text: t("upload_start") }), start),
+      h("div", {}, h("label", { for: "duration", text: t("upload_duration") }), duration)),
+    h("label", { for: "crossfade", text: t("upload_crossfade") }), crossfade,
+    h("div", { class: "hint", text: t("upload_crossfade_hint") }),
+    h("details", {}, h("summary", { text: t("advanced") }),
+      h("label", { for: "audio", text: t("upload_audio") }), audio,
+      h("div", { class: "hint", text: t("upload_audio_hint") }),
+      h("label", { class: "check" }, noAudio, t("upload_no_audio")),
+      h("label", { for: "gain", text: t("upload_gain") }), gain,
+      h("label", { for: "license", text: t("upload_license") }), license,
+      h("label", { for: "creator", text: t("upload_creator") }), creator,
+      h("label", { for: "source", text: t("upload_source") }), source),
+    h("label", { class: "check" }, play, t("upload_play")),
+    err, bar, progress,
+    h("div", { class: "row" }, submit));
+  return h("div", {},
+    h("h1", { text: t("upload_title") }),
+    h("p", { class: "muted", text: t("upload_intro") }),
+    h("section", { class: "card" }, form),
+    jobs.box);
+}
+
+// ------------------------------------------------------------------ schedule
+
+function scheduleView() {
+  const root = h("div", {}, h("h1", { text: t("schedule_title") }), h("p", { class: "muted", text: t("schedule_intro") }));
+  const info = h("div", { class: "muted" });
+  const enabled = h("input", { type: "checkbox", id: "sch-on" });
+  const list = h("div");
+  let rules = [];
+  let scenes = [];
+
+  function ruleEditor(rule, idx) {
+    const days = h("div", { class: "days", role: "group", "aria-label": t("rule_days") });
+    for (const d of DAY_ORDER[currentLanguage()]) {
+      const b = h("button", { type: "button", text: t(`day_${d}`), "aria-pressed": String(rule.days.includes(d)) });
+      b.addEventListener("click", () => {
+        rule.days = rule.days.includes(d) ? rule.days.filter((x) => x !== d) : [...rule.days, d].sort();
+        b.setAttribute("aria-pressed", String(rule.days.includes(d)));
+      });
+      days.append(b);
+    }
+    const nameIn = h("input", { type: "text", maxlength: "60", value: rule.name, oninput: (e) => { rule.name = e.target.value; } });
+    const from = h("input", { type: "time", value: rule.start, onchange: (e) => { rule.start = e.target.value; renderHint(); } });
+    const to = h("input", { type: "time", value: rule.end, onchange: (e) => { rule.end = e.target.value; renderHint(); } });
+    const hint = h("div", { class: "hint" });
+    function renderHint() { hint.textContent = rule.end < rule.start ? t("rule_overnight") : ""; }
+    renderHint();
+    const action = h("select", {}, ["play", "stop", "standby"].map((a) => h("option", { value: a, text: t(`action_${a}`) })));
+    action.value = rule.action;
+    const sceneSel = h("select", {}, h("option", { value: "", text: t("rule_scene_keep") }),
+      scenes.map((sc) => h("option", { value: sc.id, text: sceneName(sc) })));
+    sceneSel.value = rule.scene || "";
+    const volSel = h("input", { type: "number", min: "0", max: "100", placeholder: t("rule_volume_keep"), value: rule.volume ?? "" });
+    const playOpts = h("div", { class: "two" },
+      h("div", {}, h("label", { text: t("rule_scene") }), sceneSel),
+      h("div", {}, h("label", { text: t("rule_volume") }), volSel));
+    const sync = () => {
+      rule.action = action.value;
+      playOpts.hidden = rule.action !== "play";
+      rule.scene = rule.action === "play" && sceneSel.value ? sceneSel.value : null;
+      rule.volume = rule.action === "play" && volSel.value !== "" ? Math.max(0, Math.min(100, Number(volSel.value))) : null;
+    };
+    [action, sceneSel, volSel].forEach((el) => el.addEventListener("change", sync));
+    sync();
+    const on = h("input", { type: "checkbox", checked: rule.enabled, onchange: (e) => { rule.enabled = e.target.checked; } });
+    return h("div", { class: "rule" },
+      h("div", { class: "row spread" },
+        h("label", { class: "check" }, on, t("rule_enabled")),
+        h("button", { type: "button", class: "danger", text: t("rule_delete"), onclick: () => { rules.splice(idx, 1); render(); } })),
+      h("label", { text: t("rule_name") }), nameIn,
+      h("label", { text: t("rule_days") }), days,
+      h("div", { class: "two" }, h("div", {}, h("label", { text: t("rule_from") }), from), h("div", {}, h("label", { text: t("rule_to") }), to)),
+      hint,
+      h("label", { text: t("rule_action") }), action,
+      playOpts);
+  }
+
+  function render() {
+    list.replaceChildren(...rules.map(ruleEditor));
+  }
+
+  const add = h("button", {
+    type: "button", text: t("rule_add"),
+    onclick: () => { rules.push({ name: "", days: [0, 1, 2, 3, 4, 5, 6], start: "23:00", end: "07:00", action: "standby", scene: null, volume: null, enabled: true }); render(); },
+  });
+  const save = h("button", {
+    class: "primary", type: "button", text: t("schedule_save"),
+    onclick: async () => {
+      try {
+        const r = await api("PUT", "/schedule", { enabled: enabled.checked, rules });
+        rules = r.rules;
+        render();
+        toast(t("saved"));
+        loadInfo();
+      } catch (e) { toast(e.code === "invalid_schedule" ? t("err_invalid_schedule", { msg: e.message }) : errText(e), true); }
+    },
+  });
+
+  async function loadInfo() {
+    try {
+      const st = await api("GET", "/status");
+      const sch = st.schedule;
+      const active = sch.active_rule ? rules.find((r) => r.id === sch.active_rule) : null;
+      info.replaceChildren(...[
+        h("div", { text: active ? t("schedule_now", { rule: active.name || t(`action_${active.action}`) }) : t("schedule_none_active") }),
+        sch.next_change ? h("div", { text: t("schedule_next", { time: fmtTime(sch.next_change) }) }) : null,
+        sch.last_error ? h("div", { class: "bad", text: sch.last_error }) : null,
+      ].filter(Boolean));
+    } catch { /* shown elsewhere */ }
+  }
+
+  (async () => {
+    try {
+      const [sch, sc] = await Promise.all([api("GET", "/schedule"), api("GET", "/scenes")]);
+      scenes = sc.scenes;
+      rules = sch.rules;
+      enabled.checked = sch.enabled;
+      root.querySelector(".tz").textContent = `${t("timezone")}: ${sch.timezone}`;
+      render();
+      loadInfo();
+    } catch (e) { toast(errText(e), true); }
+  })();
+
+  root.append(
+    h("section", { class: "card" },
+      h("label", { class: "check" }, enabled, t("schedule_enabled")),
+      info, h("div", { class: "hint tz" })),
+    h("section", { class: "card" }, list, h("div", { class: "row" }, add)),
+    h("div", { class: "row" }, save));
+  return root;
+}
+
+// ------------------------------------------------------------------ system
+
+function systemView() {
+  const root = h("div", {}, h("h1", { text: t("system_title") }));
+  const dl = h("dl", { class: "kv" });
+  const log = h("ul", { class: "log" });
+  root.append(h("section", { class: "card" }, dl));
+
+  function kv(k, v, cls) { dl.append(h("dt", { text: k }), h("dd", { class: cls || null, dir: "auto", text: v ?? "–" })); }
+
+  (async () => {
+    try {
+      const [sys, st] = await Promise.all([api("GET", "/system"), api("GET", "/status")]);
+      const p = st.player || {};
+      const d = sys.device || {};
+      dl.replaceChildren();
+      kv(t("version"), sys.version);
+      kv(t("hostname"), sys.hostname);
+      kv(t("address"), sys.ip ? `http://${sys.ip}` : null);
+      kv(t("timezone"), sys.timezone);
+      if (d.temperature_c != null) kv(t("temperature"), `${d.temperature_c} °C`, d.temperature_c > 75 ? "bad" : null);
+      if (d.throttled) {
+        const flags = d.throttled.flags || [];
+        kv(t("throttling"), flags.length ? flags.join(", ") : t("throttling_ok"), flags.length ? "warn" : "ok");
+      }
+      if (d.memory_mb) kv(t("memory"), `${d.memory_mb.available} / ${d.memory_mb.total} ${t("mb")}`);
+      if (d.disk) kv(t("disk"), d.disk.free_mb != null ? `${d.disk.free_mb} ${t("mb")}` : null);
+      kv(t("your_scenes_size"), `${sys.storage.user_scenes_mb} ${t("mb")}`);
+      kv(t("uptime"), fmtUptime(d.uptime_s));
+      if (p.player) {
+        kv(t("decoder"), `${p.player.hwdec || "–"} (${p.player.hardware_decoding ? t("hw_decoding") : t("sw_decoding")})`);
+        kv(t("dropped"), String(p.player.dropped_frames ?? "–"));
+      }
+      if (p.display) kv(t("display"), p.display.connected ? `${p.display.connector}` : t("state_waiting_for_display"));
+      if (p.display && p.display.power_control) kv(t("tv"), p.display.power_control.available ? "HDMI-CEC" : t("tv_unsupported"));
+      log.replaceChildren(...sys.audit.map((a) => h("li", { dir: "auto", text: `${new Date(a.t * 1000).toLocaleString()} · ${a.event}${a.detail ? " · " + a.detail : ""}` })));
+    } catch (e) { toast(errText(e), true); }
+  })();
+
+  // security
+  const err = h("div", { class: "error", role: "alert" });
+  const cur = h("input", { type: "password", autocomplete: "current-password", required: true });
+  const nw = h("input", { type: "password", autocomplete: "new-password", required: true, minlength: "8" });
+  const nw2 = h("input", { type: "password", autocomplete: "new-password", required: true });
+  const form = h("form", {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      err.textContent = "";
+      if (nw.value !== nw2.value) { err.textContent = t("err_password_mismatch"); return; }
+      try { await api("POST", "/auth/password", { current: cur.value, new: nw.value }); form.reset(); toast(t("password_changed")); } catch (ex) { err.textContent = errText(ex); }
+    },
+  },
+    h("label", { text: t("password_current") }), cur,
+    h("label", { text: t("password_new") }), nw,
+    h("div", { class: "hint", text: t("password_hint") }),
+    h("label", { text: t("password_repeat") }), nw2,
+    err, h("div", { class: "row" }, h("button", { type: "submit", text: t("change_password") })));
+  const restart = h("button", { text: t("restart"), onclick: async () => { try { await api("POST", "/player/restart"); toast("OK"); } catch (e) { toast(errText(e), true); } } });
+  const logout = h("button", {
+    class: "danger", text: t("logout"),
+    onclick: async () => { try { await api("POST", "/auth/logout"); } catch { /* ignore */ } S.authenticated = false; S.csrf = null; route(); },
+  });
+  root.append(
+    h("h2", { text: t("security") }), h("section", { class: "card" }, form, h("p", { class: "note", text: t("http_note") })),
+    h("h2", { text: t("language") }), h("section", { class: "card" }, langSwitch()),
+    h("section", { class: "card row" }, restart, logout),
+    h("h2", { text: t("activity") }), h("section", { class: "card" }, log));
+  return root;
+}
+
+// ------------------------------------------------------------------ router
+
+const ROUTES = { "": homeView, upload: uploadView, schedule: scheduleView, system: systemView };
+
+async function route() {
+  clearTimers();
+  translateStatic();
+  const view = document.getElementById("view");
+  const nav = document.getElementById("nav");
+  try {
+    const st = await api("GET", "/auth/state");
+    S.setupRequired = st.setup_required;
+    S.authenticated = st.authenticated;
+    if (st.csrf) S.csrf = st.csrf;
+  } catch (e) {
+    view.replaceChildren(h("p", { class: "error", text: errText(e) }));
+    setTimeout(route, 5000);
+    return;
+  }
+  if (!S.authenticated) {
+    nav.hidden = true;
+    document.getElementById("top-status").replaceChildren();
+    view.replaceChildren(S.setupRequired ? setupView() : loginView());
+    return;
+  }
+  nav.hidden = false;
+  const name = location.hash.replace(/^#\/?/, "").split("?")[0];
+  const fn = ROUTES[name] || homeView;
+  nav.querySelectorAll("a").forEach((a) => {
+    const cur = (a.dataset.route === "home" ? "" : a.dataset.route) === (ROUTES[name] ? name : "");
+    if (cur) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  });
+  view.replaceChildren(fn());
+  view.focus({ preventScroll: true });
+}
+
+setLanguage(detectLanguage());
+window.addEventListener("hashchange", route);
+route();

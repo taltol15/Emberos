@@ -8,6 +8,7 @@ its safe default.
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import re
 import tomllib
@@ -59,6 +60,18 @@ _FORBIDDEN_MPV_OPTIONS = frozenset(
     }
 )
 _MPV_OPTION_RE = re.compile(r"^--([a-z0-9][a-z0-9-]*)(=[A-Za-z0-9_.:,/+@-]{0,128})?$")
+
+
+_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+_HOSTNAME_RE = re.compile(rf"^(?=.{{1,253}}$){_LABEL}(?:\.{_LABEL})*$")
+
+
+def _is_ip(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return True
 
 
 class ConfigError(ValueError):
@@ -114,11 +127,25 @@ class AudioConfig:
 
 
 @dataclass(frozen=True)
+class WebConfig:
+    # "all" = every interface (the systemd unit still only accepts private/link-local
+    # client addresses), "localhost", or one IP address.
+    bind: str = "all"
+    port: int = 80
+    max_upload_mib: int = 4096
+    min_free_mib: int = 1024
+    session_days: int = 14
+    # Extra host names the UI may be reached under (DNS-rebinding allowlist).
+    extra_hosts: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class Config:
     player: PlayerConfig = field(default_factory=PlayerConfig)
     scenes: ScenesConfig = field(default_factory=ScenesConfig)
     health: HealthConfig = field(default_factory=HealthConfig)
     audio: AudioConfig = field(default_factory=AudioConfig)
+    web: WebConfig = field(default_factory=WebConfig)
     errors: tuple[str, ...] = ()
 
 
@@ -153,6 +180,11 @@ def _check(section: str, key: str, value: Any, default: Any, errors: list[str]) 
         if not isinstance(value, list):
             errors.append(f"{name}: expected a list")
             return default
+        if name == "web.extra_hosts":
+            hosts = [h.lower() for h in value if isinstance(h, str) and _HOSTNAME_RE.match(h)]
+            if len(hosts) != len(value) or len(hosts) > 16:
+                errors.append(f"{name}: invalid host names ignored")
+            return tuple(hosts[:16])
         accepted, errs = validate_mpv_extra_args(value)
         errors.extend(errs)
         return tuple(accepted)
@@ -177,6 +209,11 @@ def _check(section: str, key: str, value: Any, default: Any, errors: list[str]) 
         "scenes.fallback": lambda v: SCENE_ID_RE.match(v),
         "audio.default_volume": lambda v: 0 <= v <= 100,
         "audio.max_volume": lambda v: 1 <= v <= 100,
+        "web.bind": lambda v: v in ("all", "localhost") or _is_ip(v),
+        "web.port": lambda v: 1 <= v <= 65535,
+        "web.max_upload_mib": lambda v: 16 <= v <= 65536,
+        "web.min_free_mib": lambda v: 100 <= v <= 65536,
+        "web.session_days": lambda v: 1 <= v <= 365,
     }
     rule = rules.get(name)
     if rule is not None and not rule(value):
@@ -208,13 +245,14 @@ def _section(raw: dict[str, Any], name: str, default: Any, errors: list[str]) ->
 def parse_config(raw: dict[str, Any]) -> Config:
     errors: list[str] = []
     for key in raw:
-        if key not in ("player", "scenes", "health", "audio"):
+        if key not in ("player", "scenes", "health", "audio", "web"):
             errors.append(f"{key}: unknown section ignored")
     cfg = Config(
         player=_section(raw, "player", PlayerConfig(), errors),
         scenes=_section(raw, "scenes", ScenesConfig(), errors),
         health=_section(raw, "health", HealthConfig(), errors),
         audio=_section(raw, "audio", AudioConfig(), errors),
+        web=_section(raw, "web", WebConfig(), errors),
     )
     return replace(cfg, errors=tuple(errors))
 

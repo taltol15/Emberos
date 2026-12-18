@@ -24,8 +24,9 @@ if [ "$YES" = 0 ]; then
   read -r -p "$msg? [y/N] " r; [[ "$r" =~ ^[Yy]$ ]] || die "aborted"
 fi
 
-systemctl disable --now emberos-player.service >/dev/null 2>&1 || true
-rm -f /etc/systemd/system/emberos-player.service
+systemctl disable --now emberos-web.service emberos-player.service >/dev/null 2>&1 || true
+rm -f /etc/systemd/system/emberos-player.service /etc/systemd/system/emberos-web.service
+rm -f /etc/avahi/services/emberos-web.service
 systemctl daemon-reload 2>/dev/null || true
 
 if [ -f /etc/emberos/appliance-display ]; then
@@ -38,12 +39,14 @@ if [ -f /etc/emberos/appliance-display ]; then
   rm -f /etc/systemd/journald.conf.d/50-emberos.conf /etc/emberos/appliance-display
 fi
 
-rm -f /usr/local/bin/emberctl /usr/local/bin/emberos-diag /usr/local/bin/emberos-bench /usr/local/bin/emberos-import
+rm -f /usr/local/bin/emberctl /usr/local/bin/emberos-diag /usr/local/bin/emberos-bench /usr/local/bin/emberos-import /usr/local/bin/emberos-webctl
 rm -rf /opt/emberos
 log "application removed"
 
 if [ "$PURGE" = 1 ]; then
-  rm -rf /etc/emberos /var/lib/emberos
+  rm -rf /etc/emberos /var/lib/emberos /var/lib/emberos-web
+  id emberos-web >/dev/null 2>&1 && userdel emberos-web
+  getent group emberos-web >/dev/null && groupdel emberos-web
   id emberos >/dev/null 2>&1 && userdel emberos
   getent group emberos >/dev/null && groupdel emberos
   log "settings, data and user removed"

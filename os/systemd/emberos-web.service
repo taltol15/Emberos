@@ -1,0 +1,73 @@
+# EmberOS web management service (local network only).
+# Runs unprivileged. It talks to the player only through its control socket
+# and writes only to its own state directory and the user scene library.
+[Unit]
+Description=EmberOS web management
+Documentation=https://github.com/taltol15/emberos/tree/main/docs
+After=network.target emberos-player.service
+Wants=emberos-player.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=emberos-web
+Group=emberos-web
+SupplementaryGroups=emberos
+Environment=PYTHONPATH=/opt/emberos/current/lib
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -m emberos.web.app
+Restart=always
+RestartSec=3
+RestartSteps=6
+RestartMaxDelaySec=120
+TimeoutStartSec=60
+TimeoutStopSec=20
+KillMode=control-group
+
+RuntimeDirectory=emberos-web
+RuntimeDirectoryMode=0750
+StateDirectory=emberos-web
+StateDirectoryMode=0750
+UMask=0007
+ReadWritePaths=/var/lib/emberos/scenes
+
+# Port 80 without root.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+
+# Imports run ffmpeg; keep them from starving the player.
+Nice=10
+CPUWeight=20
+IOWeight=20
+MemoryHigh=600M
+MemoryMax=768M
+TasksMax=128
+LimitNOFILE=1024
+
+# Hardening.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectClock=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# Local networks only: loopback, link-local and private ranges.
+IPAddressAllow=localhost link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7
+IPAddressDeny=any
+
+[Install]
+WantedBy=multi-user.target

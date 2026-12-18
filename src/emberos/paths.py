@@ -55,6 +55,22 @@ class Paths:
         return self.state_dir / "state.json"
 
     @property
+    def web_state_dir(self) -> Path:
+        return self._p("var/lib/emberos-web")
+
+    @property
+    def web_db(self) -> Path:
+        return self.web_state_dir / "web.db"
+
+    @property
+    def upload_dir(self) -> Path:
+        return self.web_state_dir / "uploads"
+
+    @property
+    def web_runtime_dir(self) -> Path:
+        return self._p("run/emberos-web")
+
+    @property
     def runtime_dir(self) -> Path:
         return self._p("run/emberos")
 

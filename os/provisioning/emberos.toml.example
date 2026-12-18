@@ -38,3 +38,12 @@ max_failures = 4
 failure_window = 180.0
 backoff_max = 60.0
 require_display = true
+
+[web]
+# Local management page (see docs/installation/web-management.md). Defaults shown.
+# bind = "all"            # "all", "localhost", or one IP address
+# port = 80
+# max_upload_mib = 4096
+# min_free_mib = 1024     # uploads are refused below this much free storage
+# session_days = 14
+# extra_hosts = []        # other names the page is reached under, e.g. ["fireplace.lan"]

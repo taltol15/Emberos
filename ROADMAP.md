@@ -8,8 +8,8 @@ a real Raspberry Pi 4.
 |---|---|---|
 | 0 | Architecture, ADRs, threat model, plans | Done (living documents) |
 | 1 | Playback appliance: mpv/DRM, loop, autostart, watchdog, fallback, diagnostics, installer | Checkpoint closed by owner decision on 2026-12-18: H-01..H-14 passed on one Pi 4; H-15 (72 h soak) NOT RUN, waived by the owner and moved to Phase 5; crackle audibility not verified |
-| 2 | Management platform: FastAPI API, auth, SQLite, web UI (EN/HE, RTL), uploads, scene library, mDNS | Not started (unblocked) |
-| 3 | Appliance: scheduler, display power (CEC/DPMS), first-boot provisioning, backup/restore, storage mgmt, overlay FS | Not started |
+| 2 | Management platform: aiohttp API, auth, SQLite, web UI (EN/HE, RTL), uploads with import, scene library, mDNS, weekly schedule, CEC TV power | Implemented 2026-12-18; automated tests pass on x86-64; **not yet verified on a Pi 4** (W-01..W-08 below) |
+| 3 | Appliance: HTTPS (local CA), privileged helper (reboot, hostname, timezone, Wi-Fi), first-boot provisioning, backup/restore, scene package import/export, overlay FS | Not started (scheduler and CEC power were pulled into Phase 2) |
 | 4 | Distribution: image CI, release artifacts, SBOM, signing, secret/license scanning, docs | Partially scaffolded |
 | 5 | Beta: hardware benchmarks, 72 h soak (H-15, waived at the Phase 1 checkpoint), security review, RC | Not started |
 
@@ -19,7 +19,20 @@ a real Raspberry Pi 4.
 2. Decide whether loop quality needs a different strategy (playlist double-buffer, re-muxing guidance).
 3. Obtain the production fireplace footage (see docs/media/default-media-plan.md). Until then,
    owners can play their own footage with `emberos-import`.
-4. Start Phase 2: management service as a separate systemd unit talking to the control socket.
+4. ~~Start Phase 2: management service as a separate systemd unit talking to the control socket.~~ Done.
+
+## Phase 2 hardware checks (owner, on the Pi)
+
+| ID | Check | Status |
+|---|---|---|
+| W-01 | After install, the TV shows the setup caption with address and code | Not run |
+| W-02 | Setup from a phone with that code; login; logout | Not run |
+| W-03 | Scene switch, volume, mute, fit from the phone | Not run |
+| W-04 | Upload a phone video; import finishes; it plays as a loop | Not run |
+| W-05 | Playback stays smooth while an import runs (dropped frames in `emberctl status`) | Not run |
+| W-06 | TV on/standby button (HDMI-CEC; depends on the TV) | Not run |
+| W-07 | A schedule rule a few minutes ahead fires and ends as expected | Not run |
+| W-08 | `sudo emberos-webctl reset-password` returns to setup mode | Not run |
 
 ## Explicitly not in V1
 

@@ -7,12 +7,13 @@ Raspberry Pi. Flash it, plug in a TV, and get a full-screen fireplace (or
 rain, snow, ocean...) with natural sound, controlled from any phone on your
 local network. No cloud, no account, no ads, no telemetry.
 
-> **Status: Phase 1 (playback appliance) - pre-alpha, not hardware-validated.**
-> The playback core, supervisor, installer and image build definition exist
-> and pass automated tests on x86-64 Linux. Nothing has been verified on a
-> Raspberry Pi yet. The web interface is not built yet (Phase 2). The only
-> bundled scenes are *synthetic test scenes*; a real, legally redistributable
-> fireplace video is still an open item (see `docs/media/default-media-plan.md`).
+> **Status: pre-alpha.** Phase 1 (playback appliance) passed hardware tests H-01..H-14 on
+> one Raspberry Pi 4 Model B (see `docs/benchmarks/results/`); the 72-hour soak test has not
+> been run. Phase 2 (web management page) is implemented and passes automated tests on
+> x86-64 Linux; it has not yet been verified on a Raspberry Pi. The only bundled scenes are
+> *synthetic test scenes*; a legally redistributable fireplace video is still an open item
+> (see `docs/media/default-media-plan.md`). Your own footage can be added with the web page
+> or `emberos-import`.
 
 ## What works today (Phase 1)
 
@@ -27,6 +28,15 @@ local network. No cloud, no account, no ads, no telemetry.
 - Local control CLI `emberctl`, diagnostics `emberos-diag`, benchmark `emberos-bench`.
 - Installer for an existing Raspberry Pi OS Lite 64-bit (Trixie), uninstaller.
 - pi-gen based image build definition (pinned upstream revision) - not yet run.
+
+## Phase 2: web management page (new, not yet verified on hardware)
+
+- Local page for phone or computer, English and Hebrew (RTL): scenes, play/pause/stop,
+  volume, mute, picture fit, TV on/standby over HDMI-CEC where the TV supports it.
+- Upload your own video; the device converts it to a seamless loop.
+- Weekly schedule (e.g. TV standby at night).
+- First setup with a code shown on the TV; no default password; LAN only.
+  See [docs/installation/web-management.md](docs/installation/web-management.md).
 
 ## Quick start (existing Raspberry Pi OS Lite)
 
@@ -48,6 +58,8 @@ emberctl status
 | Scene format | [docs/architecture/scene-format.md](docs/architecture/scene-format.md) |
 | Hardware test plan | [docs/benchmarks/hardware-test-plan.md](docs/benchmarks/hardware-test-plan.md) |
 | Benchmark methodology | [docs/benchmarks/methodology.md](docs/benchmarks/methodology.md) |
+| Web management page | [docs/installation/web-management.md](docs/installation/web-management.md) |
+| Web API | [docs/architecture/web-api.md](docs/architecture/web-api.md) |
 | Development | [docs/development/getting-started.md](docs/development/getting-started.md) |
 | Roadmap | [ROADMAP.md](ROADMAP.md) |
 
@@ -55,7 +67,7 @@ emberctl status
 
 | Hardware | Status |
 |---|---|
-| Raspberry Pi 4 Model B (ARM64) | Primary target - **not yet validated** |
+| Raspberry Pi 4 Model B (ARM64) | Primary target - playback tested on one board (rev 1.5, 1080p30 H.264); no soak test yet |
 | Everything else | Not supported, not tested |
 
 ## License

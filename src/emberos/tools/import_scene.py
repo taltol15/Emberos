@@ -18,6 +18,7 @@ Example:
 from __future__ import annotations
 
 import argparse
+import grp
 import json
 import os
 import pwd
@@ -25,6 +26,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -52,6 +56,39 @@ _SPDX_RE = re.compile(r"^[A-Za-z0-9.+-]{1,64}$|^LicenseRef-[A-Za-z0-9.-]{1,64}$"
 
 class ImportError_(Exception):
     pass
+
+
+class ImportCancelled(Exception):
+    pass
+
+
+ProgressFn = Callable[[str, float], None]  # (stage, fraction 0..1)
+
+
+@dataclass
+class ImportOptions:
+    video: Path
+    id: str
+    name: str | None = None
+    description: str | None = None
+    category: str = "fireplace"
+    start: float = 0.0
+    duration: float | None = None
+    crossfade: float = 1.0
+    audio: Path | None = None
+    no_audio: bool = False
+    audio_gain: float = 0.0
+    fps: int = 30
+    max_height: int = 1080
+    preset: str = "fast"
+    crf: int = 20
+    license: str = "LicenseRef-personal-use"
+    creator: str = "unknown"
+    source_url: str | None = None
+    attribution: str | None = None
+    force: bool = False
+    ffmpeg: str = "ffmpeg"
+    ffprobe: str = "ffprobe"
 
 
 @dataclass(frozen=True)
@@ -210,11 +247,64 @@ def ffmpeg_command(
     return cmd
 
 
-def two_step_encode(ns: argparse.Namespace, tmp: Path, video: Path, plan: Plan, use_source_audio: bool) -> None:
+def run_ffmpeg(
+    cmd: list[str],
+    *,
+    total_s: float,
+    stage: str,
+    progress: ProgressFn | None,
+    cancel: threading.Event | None,
+) -> None:
+    """Run an ffmpeg command; with progress/cancel, parse -progress output and allow cancellation."""
+    if progress is None and cancel is None:
+        subprocess.run(cmd, check=True)
+        return
+    cmd = [a for a in cmd if a != "-stats"]
+    cmd[1:1] = ["-nostats", "-progress", "pipe:1"]
+    with tempfile.TemporaryFile() as err:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err, text=True)
+        assert proc.stdout is not None
+        stopper: threading.Thread | None = None
+        if cancel is not None:
+
+            def watch() -> None:
+                while proc.poll() is None:
+                    if cancel.wait(0.5):
+                        proc.terminate()
+                        return
+
+            stopper = threading.Thread(target=watch, daemon=True)
+            stopper.start()
+        for line in proc.stdout:
+            key, _, value = line.strip().partition("=")
+            if key == "out_time_us" and value.isdigit() and progress is not None and total_s > 0:
+                progress(stage, min(1.0, int(value) / 1e6 / total_s))
+        rc = proc.wait()
+        if stopper is not None:
+            stopper.join(timeout=1)
+        if cancel is not None and cancel.is_set():
+            raise ImportCancelled("import cancelled")
+        if rc != 0:
+            err.seek(0)
+            tail = err.read()[-600:].decode(errors="replace").strip()
+            raise subprocess.CalledProcessError(rc, cmd, stderr=tail)
+    if progress is not None:
+        progress(stage, 1.0)
+
+
+def two_step_encode(
+    ns: ImportOptions,
+    tmp: Path,
+    video: Path,
+    plan: Plan,
+    use_source_audio: bool,
+    progress: ProgressFn | None = None,
+    cancel: threading.Event | None = None,
+) -> None:
     """Fallback: first a constant-frame-rate intermediate, then the crossfade from it."""
     mid = tmp / "intermediate.mkv"
     try:
-        subprocess.run(
+        run_ffmpeg(
             ffmpeg_command(
                 ns.ffmpeg,
                 ns.video,
@@ -229,10 +319,13 @@ def two_step_encode(ns: argparse.Namespace, tmp: Path, video: Path, plan: Plan, 
                 crf=12,
                 intermediate=True,
             ),
-            check=True,
+            total_s=plan.length,
+            stage="normalise",
+            progress=progress,
+            cancel=cancel,
         )
         has_audio = ns.audio is not None or use_source_audio
-        subprocess.run(
+        run_ffmpeg(
             ffmpeg_command(
                 ns.ffmpeg,
                 mid,
@@ -246,13 +339,16 @@ def two_step_encode(ns: argparse.Namespace, tmp: Path, video: Path, plan: Plan, 
                 preset=ns.preset,
                 crf=ns.crf,
             ),
-            check=True,
+            total_s=plan.output_duration,
+            stage="encode",
+            progress=progress,
+            cancel=cancel,
         )
     finally:
         mid.unlink(missing_ok=True)
 
 
-def build_manifest(ns: argparse.Namespace, video: Path, plan: Plan, has_audio: bool, height: int) -> dict[str, Any]:
+def build_manifest(ns: ImportOptions, video: Path, plan: Plan, has_audio: bool, height: int) -> dict[str, Any]:
     lic: dict[str, Any] = {"spdx": ns.license, "creator": ns.creator}
     if ns.source_url:
         lic["source_url"] = ns.source_url
@@ -293,13 +389,26 @@ def _height(ffprobe: str, path: Path) -> int:
     return int(out)
 
 
-def _chown_tree(path: Path, user: str) -> None:
+def _chown_tree(path: Path, user: str, group: str) -> None:
     try:
-        pw = pwd.getpwnam(user)
+        uid = pwd.getpwnam(user).pw_uid
+        gid = grp.getgrnam(group).gr_gid
     except KeyError:
         return
     for p in [path, *path.rglob("*")]:
-        os.chown(p, pw.pw_uid, pw.pw_gid, follow_symlinks=False)
+        os.chown(p, uid, gid, follow_symlinks=False)
+
+
+def scene_owner() -> str:
+    """User that should own imported scenes: the web service user if installed (so the
+    web UI can delete them), otherwise the player user."""
+    for user in ("emberos-web", "emberos"):
+        try:
+            pwd.getpwnam(user)
+        except KeyError:
+            continue
+        return user
+    return "root"
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -333,7 +442,12 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     return ap.parse_args(argv)
 
 
-def validate_args(ns: argparse.Namespace) -> None:
+def options_from_args(ns: argparse.Namespace) -> ImportOptions:
+    known = ImportOptions.__dataclass_fields__
+    return ImportOptions(**{k: v for k, v in vars(ns).items() if k in known})
+
+
+def validate_args(ns: ImportOptions) -> None:
     if not SCENE_ID_RE.match(ns.id):
         raise ImportError_("--id must be 2-64 chars: lowercase letters, digits and '-', starting with a letter/digit")
     if not ns.video.is_file():
@@ -355,14 +469,25 @@ def validate_args(ns: argparse.Namespace) -> None:
         raise ImportError_("--license must be an SPDX identifier or LicenseRef-*")
 
 
-def run(ns: argparse.Namespace) -> Path:
+def run(
+    ns: ImportOptions,
+    library: Path | None = None,
+    *,
+    progress: ProgressFn | None = None,
+    cancel: threading.Event | None = None,
+    say: Callable[[str], None] = print,
+) -> Path:
+    """Import a video as a scene. Raises ImportError_, ImportCancelled, ManifestError or
+    subprocess.CalledProcessError. With progress/cancel, ffmpeg output is parsed instead of shown."""
     validate_args(ns)
     for tool in (ns.ffmpeg, ns.ffprobe):
         if shutil.which(tool) is None:
             raise ImportError_(f"{tool} not found")
     paths = Paths.from_env()
-    library: Path = ns.out or paths.user_scenes_dir
+    library = library or paths.user_scenes_dir
     target: Path = library / str(ns.id)
+    if not SCENE_ID_RE.match(ns.id):  # also checked in validate_args; keeps paths safe
+        raise ImportError_("invalid scene id")
     if target.exists() and not ns.force:
         raise ImportError_(f"scene {ns.id!r} already exists in {library} (use --force to replace it)")
     if (paths.builtin_scenes_dir / ns.id).exists():
@@ -376,13 +501,12 @@ def run(ns: argparse.Namespace) -> Path:
     library.mkdir(parents=True, exist_ok=True)
     tmp = library / f".{ns.id}.import"
     shutil.rmtree(tmp, ignore_errors=True)
-    tmp.mkdir(mode=0o755)
+    tmp.mkdir(mode=0o2770 if os.geteuid() != 0 else 0o755)
     try:
         video = tmp / "video.mp4"
-        print(
+        say(
             f"encoding {plan.output_duration:.1f} s loop ({ns.max_height}p{ns.fps}, crossfade {plan.crossfade} s, "
-            f"audio: {'external' if ns.audio else 'source' if use_source_audio else 'none'}) ...",
-            flush=True,
+            f"audio: {'external' if ns.audio else 'source' if use_source_audio else 'none'}) ..."
         )
         cmd = ffmpeg_command(
             ns.ffmpeg,
@@ -398,12 +522,12 @@ def run(ns: argparse.Namespace) -> Path:
             crf=ns.crf,
         )
         try:
-            subprocess.run(cmd, check=True)
+            run_ffmpeg(cmd, total_s=plan.output_duration, stage="encode", progress=progress, cancel=cancel)
         except subprocess.CalledProcessError:
             if plan.crossfade <= 0:
                 raise
-            print("one-step encode failed; retrying in two steps (normalise, then crossfade) ...", flush=True)
-            two_step_encode(ns, tmp, video, plan, use_source_audio)
+            say("one-step encode failed; retrying in two steps (normalise, then crossfade) ...")
+            two_step_encode(ns, tmp, video, plan, use_source_audio, progress, cancel)
         subprocess.run(
             [
                 *(ns.ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-ss", "1", "-i", str(video)),
@@ -414,10 +538,15 @@ def run(ns: argparse.Namespace) -> Path:
         manifest = build_manifest(ns, video, plan, has_audio, _height(ns.ffprobe, video))
         (tmp / MANIFEST_NAME).write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", "utf-8")
         load_scene(tmp)  # validate before installing
-        for f in tmp.iterdir():
-            f.chmod(0o644)
         if os.geteuid() == 0:
-            _chown_tree(tmp, "emberos")
+            # CLI run as root: hand the scene to the service users (group emberos reads it)
+            for f in tmp.iterdir():
+                f.chmod(0o640)
+            tmp.chmod(0o2750)
+            _chown_tree(tmp, scene_owner(), "emberos")
+        else:
+            for f in tmp.iterdir():
+                f.chmod(0o660)
         if target.exists():
             shutil.rmtree(target)
         tmp.rename(target)
@@ -430,7 +559,7 @@ def run(ns: argparse.Namespace) -> Path:
 def main(argv: list[str] | None = None) -> int:
     ns = parse_args(argv)
     try:
-        target = run(ns)
+        target = run(options_from_args(ns), ns.out)
     except ImportError_ as exc:
         print(f"emberos-import: {exc}", file=sys.stderr)
         return 2

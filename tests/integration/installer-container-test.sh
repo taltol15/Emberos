@@ -8,7 +8,7 @@
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq >/dev/null
-apt-get install -y -qq --no-install-recommends mpv ffmpeg python3 systemd passwd >/dev/null
+apt-get install -y -qq --no-install-recommends mpv ffmpeg python3 python3-aiohttp systemd passwd >/dev/null
 mkdir -p /shim
 # shellcheck disable=SC2016
 printf '#!/bin/sh\nif [ "$1" = -m ]; then echo aarch64; else exec /usr/bin/uname "$@"; fi\n' > /shim/uname
@@ -32,6 +32,13 @@ done
 id emberos | grep -q video || fail "emberos not in video group"
 [ "$(stat -c %a /var/lib/emberos)" = 750 ] || fail "state dir mode"
 [ -L /etc/systemd/system/multi-user.target.wants/emberos-player.service ] || fail "service not enabled"
+[ -L /etc/systemd/system/multi-user.target.wants/emberos-web.service ] || fail "web service not enabled"
+id emberos-web | grep -q '(emberos)' || fail "emberos-web not in group emberos"
+id emberos-web | grep -Eq '(video|render|audio)' && fail "emberos-web must not get device groups"
+[ "$(stat -c '%a %U %G' /var/lib/emberos/scenes)" = "2770 emberos emberos" ] || fail "scene library mode"
+[ -x /usr/local/bin/emberos-webctl ] || fail "emberos-webctl missing"
+systemd-analyze verify /etc/systemd/system/emberos-web.service || fail "web unit file invalid"
+grep -q '^IPAddressDeny=any' /etc/systemd/system/emberos-web.service || fail "web unit must deny non-local IPs"
 grep -q "vt.global_cursor_default=0" /boot/firmware/cmdline.txt || fail "cmdline not updated"
 [ "$(grep -o 'quiet' /boot/firmware/cmdline.txt | wc -l)" = 1 ] || fail "cmdline tokens duplicated"
 [ "$(grep -c '^disable_splash=1' /boot/firmware/config.txt)" = 1 ] || fail "config.txt duplicated"
@@ -40,6 +47,33 @@ systemd-analyze verify /etc/systemd/system/emberos-player.service || fail "unit 
 grep -Eq '^(DeviceAllow|DevicePolicy|PrivateDevices|ProtectClock)=' /etc/systemd/system/emberos-player.service \
   && fail "unit must not restrict device access (needs /dev/dri, /dev/snd, /dev/video*)"
 emberctl status && fail "emberctl should fail without service"
+# The web service starts, serves the setup state and shows no default password.
+PYTHONPATH=/opt/emberos/current/lib python3 -m emberos.web.app &
+WEB_PID=$!
+ok=0
+for _ in $(seq 1 30); do
+  if python3 - <<'PY' 2>/dev/null
+import json, urllib.request
+r = json.load(urllib.request.urlopen("http://127.0.0.1/api/v1/auth/state", timeout=2))
+assert r["setup_required"] is True and r["authenticated"] is False, r
+PY
+  then ok=1; break; fi
+  sleep 1
+done
+[ "$ok" = 1 ] || fail "web service did not answer"
+[ "$(stat -c %a /run/emberos-web/pairing-code)" = 600 ] || fail "pairing code file mode"
+emberos-webctl pairing-code | grep -Eq '[0-9]{3} [0-9]{3}' || fail "webctl pairing-code"
+python3 - <<'PY' || fail "foreign Host header accepted"
+import urllib.error, urllib.request
+req = urllib.request.Request("http://127.0.0.1/api/v1/auth/state", headers={"Host": "evil.example"})
+try:
+    urllib.request.urlopen(req, timeout=2)
+except urllib.error.HTTPError as e:
+    raise SystemExit(0 if e.code == 421 else 1)
+raise SystemExit(1)
+PY
+kill "$WEB_PID"; wait "$WEB_PID" || true
+
 echo "custom = true" >> /etc/emberos/emberos.toml
 
 /tmp/src/scripts/install/install.sh --image-build --appliance-display   # upgrade keeps config
@@ -51,5 +85,7 @@ grep -q "custom = true" /etc/emberos/emberos.toml || fail "config overwritten"
 [ -f /etc/emberos/emberos.toml ] || fail "config removed without --purge"
 /tmp/src/scripts/uninstall/uninstall.sh --yes --purge
 ! id emberos 2>/dev/null || fail "user not removed"
+! id emberos-web 2>/dev/null || fail "web user not removed"
+[ ! -e /var/lib/emberos-web ] || fail "web state not purged"
 [ ! -e /var/lib/emberos ] || fail "state not purged"
 echo "installer container test: PASS"

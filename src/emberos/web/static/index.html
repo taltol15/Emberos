@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#16110e">
+  <meta name="referrer" content="no-referrer">
+  <title>EmberOS</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c1 3.5 5 5.8 5 11a5 5 0 0 1-10 0c0-2.4 1.1-4 2.4-5.3-.1 1.9.6 3.2 1.9 3.7C10.9 8.4 11.3 5 12 2Z"/></svg>
+      <span>EmberOS</span>
+    </div>
+    <div id="top-status" class="top-status" aria-live="polite"></div>
+  </header>
+  <main id="view" tabindex="-1"></main>
+  <nav id="nav" class="nav" hidden>
+    <a href="#/" data-route="home">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c1 3.5 5 5.8 5 11a5 5 0 0 1-10 0c0-2.4 1.1-4 2.4-5.3-.1 1.9.6 3.2 1.9 3.7C10.9 8.4 11.3 5 12 2Z"/></svg>
+      <span data-t="nav_home"></span>
+    </a>
+    <a href="#/upload" data-route="upload">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 16V7.8L8.4 10.4 7 9l5-5 5 5-1.4 1.4L13 7.8V16h-2Zm-6 4v-5h2v3h10v-3h2v5H5Z"/></svg>
+      <span data-t="nav_upload"></span>
+    </a>
+    <a href="#/schedule" data-route="schedule">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20Zm0 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16Zm1 3v4.6l3.2 3.2-1.4 1.4L11 12.4V7h2Z"/></svg>
+      <span data-t="nav_schedule"></span>
+    </a>
+    <a href="#/system" data-route="system">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.6 2l.5 2.6c.6.2 1.1.5 1.6.9l2.5-.9 1.6 2.8-2 1.7a6.6 6.6 0 0 1 0 1.8l2 1.7-1.6 2.8-2.5-.9c-.5.4-1 .7-1.6.9l-.5 2.6h-3.2l-.5-2.6c-.6-.2-1.1-.5-1.6-.9l-2.5.9-1.6-2.8 2-1.7a6.6 6.6 0 0 1 0-1.8l-2-1.7 1.6-2.8 2.5.9c.5-.4 1-.7 1.6-.9l.5-2.6h3.2ZM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z"/></svg>
+      <span data-t="nav_system"></span>
+    </a>
+  </nav>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

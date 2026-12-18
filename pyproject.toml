@@ -9,11 +9,13 @@ description = "EmberOS - open-source ambient display appliance"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
-# Phase 1 runtime is intentionally standard-library only.
+# The player is standard-library only. The web service needs aiohttp
+# (python3-aiohttp from Debian on the device).
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.10"]
+web = ["aiohttp>=3.11,<4"]
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.10", "aiohttp>=3.11,<4"]
 
 [project.scripts]
 emberctl = "emberos.cli:main"
@@ -21,6 +23,8 @@ emberos-playerd = "emberos.daemon:main"
 emberos-diag = "emberos.diagnostics:main"
 emberos-bench = "emberos.bench:main"
 emberos-import = "emberos.tools.import_scene:main"
+emberos-web = "emberos.web.app:main"
+emberos-webctl = "emberos.web.webctl:main"
 
 [tool.setuptools.dynamic]
 version = { attr = "emberos.__version__" }

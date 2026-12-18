@@ -15,7 +15,7 @@ set -euo pipefail
 PROG=emberos-install
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PREFIX=/opt/emberos
-APT_PACKAGES=(mpv ffmpeg python3 alsa-utils avahi-daemon)
+APT_PACKAGES=(mpv ffmpeg python3 python3-aiohttp alsa-utils avahi-daemon v4l-utils)
 MIN_FREE_MB=1500
 
 YES=0; APPLIANCE=ask; DO_APT=1; DO_START=1; IMAGE_BUILD=0; FORCE_OS=0
@@ -89,10 +89,12 @@ fi
 cat <<SUMMARY
 EmberOS $EMBEROS_VERSION will:
   * install packages: ${APT_PACKAGES[*]} $([ "$DO_APT" = 1 ] || echo '(skipped)')
-  * create system user 'emberos' (no login, no password)
+  * create system users 'emberos' (player) and 'emberos-web' (management page), no login, no password
   * install the application to $PREFIX/releases/$EMBEROS_VERSION
   * install built-in scenes to $PREFIX/scenes
-  * install and enable emberos-player.service
+  * install and enable emberos-player.service and emberos-web.service
+    (management page on port 80 of the local network; first-time setup needs
+    the code shown on the TV, there is no default password)
   * keep existing /etc/emberos and /var/lib/emberos
   * appliance display mode: $APPLIANCE (backups of changed boot files go to /var/lib/emberos/backups)
 SUMMARY
@@ -117,10 +119,24 @@ for g in video render audio; do
   getent group "$g" >/dev/null && usermod -aG "$g" emberos
 done
 passwd -l emberos >/dev/null 2>&1 || true
+getent group emberos-web >/dev/null || groupadd --system emberos-web
+if ! id emberos-web >/dev/null 2>&1; then
+  useradd --system --gid emberos-web --groups emberos --home-dir /var/lib/emberos-web --no-create-home \
+    --shell /usr/sbin/nologin --comment "EmberOS web management" emberos-web
+fi
+usermod -aG emberos emberos-web
+passwd -l emberos-web >/dev/null 2>&1 || true
 
 # ---------------------------------------------------------------- files
 install -d -m 0755 "$PREFIX" "$PREFIX/releases" "$PREFIX/scenes" /etc/emberos
-install -d -m 0750 -o emberos -g emberos /var/lib/emberos /var/lib/emberos/scenes
+install -d -m 0750 -o emberos -g emberos /var/lib/emberos
+# The user scene library is shared: the player reads it, the web service adds
+# and removes scenes. setgid keeps new files in group emberos.
+install -d -m 2770 -o emberos -g emberos /var/lib/emberos/scenes
+chmod 2770 /var/lib/emberos/scenes
+find /var/lib/emberos/scenes -mindepth 1 -type d -exec chmod g+rwxs {} + 2>/dev/null || true
+find /var/lib/emberos/scenes -mindepth 1 -type f -exec chmod g+rw {} + 2>/dev/null || true
+chgrp -R emberos /var/lib/emberos/scenes
 install -d -m 0700 /var/lib/emberos/backups
 
 REL="$PREFIX/releases/$EMBEROS_VERSION"
@@ -129,7 +145,8 @@ trap 'rm -rf "$STAGE"' EXIT
 install -d -m 0755 "$STAGE/lib" "$STAGE/share"
 cp -r "$SRC_DIR/src/emberos" "$STAGE/lib/"
 find "$STAGE/lib" -name '__pycache__' -prune -exec rm -rf {} +
-cp "$SRC_DIR/os/systemd/emberos-player.service" "$STAGE/share/"
+cp "$SRC_DIR/os/systemd/emberos-player.service" "$SRC_DIR/os/systemd/emberos-web.service" "$STAGE/share/"
+cp "$SRC_DIR/os/avahi/emberos-web.service" "$STAGE/share/avahi-emberos-web.service"
 cp "$SRC_DIR/os/provisioning/emberos.toml.example" "$STAGE/share/"
 cp "$SRC_DIR/os/filesystem/journald-emberos.conf" "$STAGE/share/"
 for f in LICENSE THIRD_PARTY_NOTICES.md; do
@@ -148,7 +165,7 @@ ln -sfn "releases/$EMBEROS_VERSION" "$PREFIX/current.new"
 mv -T "$PREFIX/current.new" "$PREFIX/current"
 log "application installed: $REL"
 
-for tool in emberctl:cli emberos-diag:diagnostics emberos-bench:bench emberos-import:tools.import_scene; do
+for tool in emberctl:cli emberos-diag:diagnostics emberos-bench:bench emberos-import:tools.import_scene emberos-webctl:web.webctl; do
   name="${tool%%:*}"; mod="${tool##*:}"
   cat > "/usr/local/bin/$name" <<WRAP
 #!/bin/sh
@@ -227,13 +244,21 @@ fi
 
 # ---------------------------------------------------------------- service
 install -m 0644 "$SRC_DIR/os/systemd/emberos-player.service" /etc/systemd/system/emberos-player.service
+install -m 0644 "$SRC_DIR/os/systemd/emberos-web.service" /etc/systemd/system/emberos-web.service
+if [ -d /etc/avahi/services ]; then
+  install -m 0644 "$SRC_DIR/os/avahi/emberos-web.service" /etc/avahi/services/emberos-web.service
+fi
 if [ "$IMAGE_BUILD" = 0 ]; then systemctl daemon-reload; fi
-systemctl enable emberos-player.service >/dev/null 2>&1
+systemctl enable emberos-player.service emberos-web.service >/dev/null 2>&1
 if [ "$DO_START" = 1 ]; then
   systemctl restart emberos-player.service
   sleep 4
-  systemctl --no-pager --lines=0 status emberos-player.service || true
+  systemctl restart emberos-web.service
+  sleep 2
+  systemctl --no-pager --lines=0 status emberos-player.service emberos-web.service || true
   /usr/local/bin/emberctl status || warn "player not answering yet; see: journalctl -u emberos-player -e"
+  python3 -c 'import aiohttp' 2>/dev/null || warn "python3-aiohttp is missing; the management page cannot start"
+  log "management page: http://$(hostname).local  (first visit: enter the code shown on the TV)"
 fi
 
 log "EmberOS $EMBEROS_VERSION installed."

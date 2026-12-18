@@ -78,3 +78,25 @@ def test_two_step_fallback(tiny_video: Path, tmp_path: Path, monkeypatch: pytest
     assert durations["video"] == pytest.approx(1.5, abs=0.05)
     assert durations["audio"] == pytest.approx(1.5, abs=0.05)
     assert not (out / "fb" / "intermediate.mkv").exists()
+
+
+def test_progress_and_cancel(tiny_video: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+
+    from emberos.tools.import_scene import ImportCancelled, ImportOptions, run
+
+    monkeypatch.setenv("EMBEROS_ROOT", str(tmp_path / "root"))
+    out = tmp_path / "scenes"
+    seen: list[tuple[str, float]] = []
+    opts = ImportOptions(video=tiny_video, id="prog", crossfade=0.5, preset="ultrafast")
+    target = run(opts, out, progress=lambda st, f: seen.append((st, f)), say=lambda _m: None)
+    assert target.is_dir()
+    assert seen and seen[-1] == ("encode", 1.0)
+    assert all(0.0 <= f <= 1.0 for _, f in seen)
+
+    cancel = threading.Event()
+    cancel.set()
+    with pytest.raises(ImportCancelled):
+        run(ImportOptions(video=tiny_video, id="gone", crossfade=0.5), out, cancel=cancel, say=lambda _m: None)
+    assert not (out / "gone").exists()
+    assert not any(p.name.startswith(".") for p in out.iterdir())

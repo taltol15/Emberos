@@ -65,6 +65,9 @@ emberctl fit fill                # fit | fill | stretch
 sudo emberos-diag > diag.txt     # diagnostic report
 journalctl -u emberos-player -e  # logs
 ```
+The same controls, plus uploads and a schedule, are available from a phone:
+see [web-management.md](web-management.md).
+
 Non-root users need to be in group `emberos` for `emberctl`
 (`sudo usermod -aG emberos $USER`, then log in again), or use `sudo`.
 

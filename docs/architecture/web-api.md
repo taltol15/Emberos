@@ -1,0 +1,36 @@
+# Web API (`/api/v1`)
+
+Served by `emberos-web.service` on port 80 of the local network. JSON in and out
+(`Content-Type: application/json` is required for request bodies). Errors look like
+`{"error": {"code": "...", "message": "..."}}`.
+
+Authentication: a session cookie (`emberos_session`, HttpOnly, SameSite=Strict) and, for every
+`POST`/`PUT`/`DELETE`, the session's CSRF token in the `X-CSRF-Token` header. The token is
+returned by `auth/setup`, `auth/login` and `auth/state`. Requests whose `Host` is not an IP
+address, the device hostname, `<hostname>.local`, `localhost` or a name in `[web] extra_hosts`
+get `421`.
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| GET | `/auth/state` | no | `setup_required`, `authenticated`, `csrf`, `version` |
+| POST | `/auth/setup` | no | `{code, password}`: first setup with the code shown on the TV |
+| POST | `/auth/login` | no | `{password}` |
+| POST | `/auth/logout` | yes | end this session |
+| POST | `/auth/password` | yes | `{current, new}`: change password, ends other sessions |
+| GET | `/status` | yes | player status, schedule state, running import jobs |
+| POST | `/player/{play,pause,stop,restart}` | yes | playback control |
+| PUT | `/player/volume` `/player/mute` `/player/fit` | yes | `{volume: 0-100}`, `{muted: true/false/"toggle"}`, `{fit: "fit"/"fill"/"stretch"}` |
+| POST | `/display/{on,standby}` | yes | TV power through HDMI-CEC; returns `{supported, sent, message}` |
+| GET | `/scenes` | yes | scene library (built-in and user) and invalid scenes |
+| GET | `/scenes/{id}/preview` | yes | preview image |
+| POST | `/scenes/{id}/activate` | yes | play this scene |
+| DELETE | `/scenes/{id}` | yes | delete a user scene (built-in scenes: 403) |
+| POST | `/uploads` | yes | multipart: `meta` (JSON), `video`, optional `audio`; returns `202` and an import job |
+| GET | `/jobs` | yes | import jobs with stage and progress |
+| POST | `/jobs/{id}/cancel` | yes | cancel a queued or running import |
+| GET/PUT | `/schedule` | yes | `{enabled, rules[]}`; see `src/emberos/web/scheduler.py` for rule semantics |
+| GET | `/system` | yes | version, address, temperature, throttling, memory, storage, recent activity |
+
+Upload `meta` fields: `name` (required), `start`, `duration` (2-1800 s), `crossfade`
+(0-10 s, at most a third of `duration`), `audio_gain`, `no_audio`, `license` (SPDX id),
+`creator`, `source_url`, `attribution`, `category`, `play`.

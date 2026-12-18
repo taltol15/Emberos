@@ -20,6 +20,14 @@ EMBEROS_ROOT=$R PYTHONPATH=src python3 -m emberos.cli status
 Use `vo="gpu"` without `gpu_context="drm"` changes to see a window on a desktop session
 (set `gpu_context = "auto"`).
 
+Web management page against that player (needs `pip install "aiohttp>=3.11,<3.12"` or
+`python3-aiohttp`):
+```sh
+printf '[web]\nport=8080\nbind="localhost"\n' >> $R/etc/emberos/emberos.toml
+EMBEROS_ROOT=$R PYTHONPATH=src python3 -m emberos.web.app &
+cat $R/run/emberos-web/pairing-code      # setup code; then open http://localhost:8080
+```
+
 ## Test layers
 | Layer | Where | Proves |
 |---|---|---|

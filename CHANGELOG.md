@@ -5,6 +5,20 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added (Phase 2, not yet verified on hardware)
+- `emberos-web.service`: local management page and JSON API (aiohttp from Debian, ADR-0009),
+  English and Hebrew with RTL, no external assets, strict CSP.
+- First setup with a 6-digit code shown on the TV (player on-screen caption); scrypt password,
+  rate limiting, HttpOnly SameSite=Strict session cookie, CSRF token, Origin and Host checks,
+  audit log. `emberos-webctl` (pairing-code, reset-password, status).
+- Uploads streamed to disk with size and free-space limits, then converted in the background
+  with the `emberos-import` pipeline (progress, cancel); user scenes can be deleted.
+- Weekly schedule: play a scene at a volume, stop, or TV standby; overnight windows.
+- Player control commands `overlay`, `display` (HDMI-CEC through `cec-ctl`, reported as
+  unsupported when no CEC device exists) and `system`.
+- Avahi announcement of the page (`_http._tcp`). The installer adds `python3-aiohttp` and
+  `v4l-utils`, the `emberos-web` user and a shared, setgid user scene library.
+
 ### Changed
 - Playback default after the first Raspberry Pi 4 measurement: `render_profile = "fast"` and
   `hwdec = "v4l2m2m,drm,v4l2m2m-copy,auto-safe"` (zero-copy H.264); see ADR-0003.

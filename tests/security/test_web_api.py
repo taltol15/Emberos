@@ -1,0 +1,281 @@
+"""Web API end to end: real supervisor (fake backend) behind the control socket."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import stat
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+aiohttp = pytest.importorskip("aiohttp")
+from aiohttp import FormData  # noqa: E402
+from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
+
+from emberos.config import Config  # noqa: E402
+from emberos.control import ControlServer  # noqa: E402
+from emberos.paths import Paths  # noqa: E402
+from emberos.scenes.library import SceneLibrary  # noqa: E402
+from emberos.web.app import WebState, build_state, create_app  # noqa: E402
+from emberos.web.security import COOKIE  # noqa: E402
+from tests.conftest import write_scene  # noqa: E402
+from tests.unit.test_supervisor import Harness  # noqa: E402
+
+PASSWORD = "ember-fire-42"
+
+
+class Env:
+    def __init__(self, client: TestClient, state: WebState, harness: Harness, paths: Paths) -> None:
+        self.client, self.state, self.h, self.paths = client, state, harness, paths
+        self.csrf: str | None = None
+        self.set_cookie = ""
+
+    async def req(self, method: str, path: str, body: Any = None, **kw: Any) -> tuple[int, Any]:
+        headers = dict(kw.pop("headers", {}))
+        if self.csrf and method != "GET":
+            headers.setdefault("X-CSRF-Token", self.csrf)
+        if body is not None:
+            kw["json"] = body
+        async with self.client.request(method, f"/api/v1{path}", headers=headers, **kw) as r:
+            self.set_cookie = r.headers.get("Set-Cookie", "")
+            text = await r.text()
+            try:
+                return r.status, json.loads(text)
+            except ValueError:
+                return r.status, text
+
+    async def setup(self) -> None:
+        assert self.state.pairing is not None
+        st, data = await self.req("POST", "/auth/setup", {"code": self.state.pairing.code, "password": PASSWORD})
+        assert st == 200, data
+        self.csrf = data["csrf"]
+
+
+@asynccontextmanager
+async def web_env(tmp_path: Path, **cfg_overrides: Any) -> AsyncIterator[Env]:
+    paths = Paths(tmp_path / "root")
+    h = Harness(tmp_path)
+    write_scene(paths.builtin_scenes_dir, "emberos-fallback")
+    write_scene(paths.builtin_scenes_dir, "synthetic-fireplace")
+    write_scene(paths.user_scenes_dir, "rain")
+    h.sup.library = SceneLibrary(paths.builtin_scenes_dir, paths.user_scenes_dir)
+    await h.boot()
+    server = ControlServer(h.sup, paths.control_socket)
+    await server.start()
+    cfg = Config()
+    for k, v in cfg_overrides.items():
+        cfg = type(cfg)(**{**cfg.__dict__, k: v})
+    state = build_state(cfg, paths)
+    client = TestClient(TestServer(create_app(state)))
+    await client.start_server()
+    jobs = asyncio.create_task(state.jobs.run())
+    try:
+        yield Env(client, state, h, paths)
+    finally:
+        jobs.cancel()
+        await client.close()
+        await server.close()
+
+
+async def test_setup_flow_and_auth_required(tmp_path: Path) -> None:
+    async with web_env(tmp_path) as env:
+        st, data = await env.req("GET", "/auth/state")
+        assert st == 200 and data["setup_required"] and not data["authenticated"] and data["csrf"] is None
+        pairing_file = env.paths.web_runtime_dir / "pairing-code"
+        assert stat.S_IMODE(pairing_file.stat().st_mode) == 0o600
+        assert pairing_file.read_text().strip() == env.state.pairing.display  # type: ignore[union-attr]
+        for method, path in [("GET", "/status"), ("GET", "/scenes"), ("POST", "/player/stop"), ("GET", "/system")]:
+            st, data = await env.req(method, path)
+            assert st == 401, (method, path)
+        st, data = await env.req("POST", "/auth/login", {"password": "whatever1"})
+        assert st == 409 and data["error"]["code"] == "setup_required"
+        st, data = await env.req("POST", "/auth/setup", {"code": "000000", "password": PASSWORD})
+        assert st == 403 and data["error"]["code"] in ("bad_code", "too_many_attempts")
+        code = env.state.pairing.code  # type: ignore[union-attr]
+        st, data = await env.req("POST", "/auth/setup", {"code": code, "password": "short"})
+        assert st == 400 and data["error"]["code"] == "password_too_short"
+        await env.setup()
+        assert not pairing_file.exists()
+        assert env.set_cookie.startswith(f"{COOKIE}=")
+        assert "HttpOnly" in env.set_cookie and "SameSite=Strict" in env.set_cookie
+        st, data = await env.req("POST", "/auth/setup", {"code": code, "password": PASSWORD})
+        assert st == 409  # no second setup
+        st, data = await env.req("GET", "/auth/state")
+        assert data["authenticated"] and data["csrf"] == env.csrf
+
+
+async def test_csrf_origin_host_and_headers(tmp_path: Path) -> None:
+    async with web_env(tmp_path) as env:
+        await env.setup()
+        st, data = await env.req("POST", "/player/stop", headers={"X-CSRF-Token": "wrong"})
+        assert st == 403 and data["error"]["code"] == "bad_csrf"
+        st, data = await env.req("POST", "/player/stop", headers={"Origin": "http://evil.example"})
+        assert st == 403 and data["error"]["code"] == "bad_origin"
+        st, data = await env.req("POST", "/player/stop", headers={"Origin": "null"})
+        assert st == 403
+        st, data = await env.req("POST", "/player/stop", headers={"Sec-Fetch-Site": "cross-site"})
+        assert st == 403
+        st, _ = await env.req("GET", "/status", headers={"Host": "attacker.example"})
+        assert st == 421  # DNS rebinding
+        host = f"127.0.0.1:{env.client.port}"
+        st, _ = await env.req("POST", "/player/stop", headers={"Origin": f"http://{host}"})
+        assert st == 200
+        async with env.client.put("/api/v1/player/volume", data="volume=5", headers={"X-CSRF-Token": env.csrf}) as r:
+            assert r.status == 415  # JSON only
+        async with env.client.get("/") as r:
+            assert r.status == 200
+            assert "script-src 'self'" in r.headers["Content-Security-Policy"]
+            assert r.headers["X-Frame-Options"] == "DENY"
+            body = await r.text()
+            assert "http://" not in body.replace("http://www.w3.org", "")  # no external assets
+        async with env.client.get("/api/v1/status") as r:
+            assert r.headers["Cache-Control"] == "no-store"
+        async with env.client.get("/static/../app.py") as r:
+            assert r.status in (403, 404)
+
+
+async def test_login_rate_limit_logout_and_password_change(tmp_path: Path) -> None:
+    async with web_env(tmp_path) as env:
+        await env.setup()
+        st, _ = await env.req("POST", "/auth/logout")
+        assert st == 200
+        env.csrf = None
+        st, _ = await env.req("GET", "/status")
+        assert st == 401
+        codes = []
+        for _ in range(6):
+            st, data = await env.req("POST", "/auth/login", {"password": "wrong-pass-1"})
+            codes.append(data["error"]["code"])
+        assert codes[:5] == ["bad_password"] * 5 and codes[5] == "too_many_attempts"
+        assert data["error"]["retry_after"] >= 1
+        env.state.limiter.success("127.0.0.1")
+        st, data = await env.req("POST", "/auth/login", {"password": PASSWORD})
+        assert st == 200
+        env.csrf = data["csrf"]
+        st, data = await env.req("POST", "/auth/password", {"current": "nope-nope", "new": "another-pass-7"})
+        assert st == 403
+        st, data = await env.req("POST", "/auth/password", {"current": PASSWORD, "new": "another-pass-7"})
+        assert st == 200
+        st, _ = await env.req("GET", "/status")
+        assert st == 200  # this session survives
+        audit = [a["event"] for a in env.state.db.audit_log(50)]
+        assert "password_changed" in audit and "login_failed" in audit
+        assert PASSWORD not in json.dumps(env.state.db.audit_log(50))
+
+
+async def test_player_control_and_scenes(tmp_path: Path) -> None:
+    async with web_env(tmp_path) as env:
+        await env.setup()
+        st, data = await env.req("GET", "/status")
+        assert st == 200 and data["player"]["state"] == "playing"
+        assert data["schedule"]["enabled"] is False
+        st, data = await env.req("PUT", "/player/volume", {"volume": 25})
+        assert st == 200 and env.h.sup.user.volume == 25
+        st, data = await env.req("PUT", "/player/volume", {"volume": "$(reboot)"})
+        assert st == 400 and data["error"]["code"] == "invalid_argument"
+        st, data = await env.req("PUT", "/player/mute", {"muted": "toggle"})
+        assert st == 200 and env.h.sup.user.muted is True
+        st, _ = await env.req("PUT", "/player/fit", {"fit": "fill"})
+        assert st == 200 and env.h.sup.user.video_fit == "fill"
+        st, _ = await env.req("POST", "/player/pause")
+        assert st == 200
+        st, _ = await env.req("POST", "/player/reboot")
+        assert st == 404
+        st, data = await env.req("GET", "/scenes")
+        ids = {s["id"]: s for s in data["scenes"]}
+        assert ids["rain"]["user"] and not ids["synthetic-fireplace"]["user"]
+        st, _ = await env.req("POST", "/scenes/rain/activate")
+        assert st == 200 and env.h.sup.desired_scene_id == "rain"
+        st, data = await env.req("POST", "/scenes/..%2Fetc/activate")
+        assert st in (400, 404)
+        st, data = await env.req("DELETE", "/scenes/synthetic-fireplace")
+        assert st == 403 and data["error"]["code"] == "builtin_scene"
+        st, _ = await env.req("DELETE", "/scenes/rain")
+        assert st == 200 and not (env.paths.user_scenes_dir / "rain").exists()
+        assert env.h.sup.desired_scene_id != "rain"  # switched away before deleting
+        st, data = await env.req("POST", "/display/standby")
+        assert st == 200 and data["supported"] is False  # no CEC device in tests
+        st, data = await env.req("GET", "/system")
+        assert st == 200 and data["device"] is not None and "audit" in data
+
+
+async def test_player_down_is_reported(tmp_path: Path) -> None:
+    async with web_env(tmp_path) as env:
+        await env.setup()
+        env.paths.control_socket.unlink()
+        st, data = await env.req("GET", "/status")
+        assert st == 200 and data["player"]["available"] is False
+        st, data = await env.req("POST", "/player/play")
+        assert st == 503 and data["error"]["code"] == "player_unavailable"
+
+
+async def test_schedule_roundtrip(tmp_path: Path) -> None:
+    async with web_env(tmp_path) as env:
+        await env.setup()
+        rules = [
+            {"name": "night", "days": [0, 1, 2, 3, 4, 5, 6], "start": "23:00", "end": "07:00", "action": "standby"}
+        ]
+        st, data = await env.req("PUT", "/schedule", {"enabled": True, "rules": rules})
+        assert st == 200 and data["rules"][0]["id"]
+        st, data = await env.req("GET", "/schedule")
+        assert data["enabled"] and data["rules"][0]["name"] == "night" and data["timezone"]
+        st, data = await env.req("GET", "/status")
+        assert data["schedule"]["next_change"]
+        st, data = await env.req("PUT", "/schedule", {"enabled": True, "rules": [{**rules[0], "action": "rm -rf"}]})
+        assert st == 400 and data["error"]["code"] == "invalid_schedule"
+
+
+async def test_upload_validation(tmp_path: Path) -> None:
+    async with web_env(tmp_path) as env:
+        await env.setup()
+        headers = {"X-CSRF-Token": env.csrf}
+        form = FormData()
+        form.add_field("meta", json.dumps({"name": "x"}), content_type="application/json")
+        form.add_field("video", b"MZ", filename="evil.exe")
+        async with env.client.post("/api/v1/uploads", data=form, headers=headers) as r:
+            assert r.status == 400 and (await r.json())["error"]["code"] == "unsupported_file"
+        form = FormData()
+        form.add_field("meta", json.dumps({"name": "x", "source_url": "javascript:alert(1)"}))
+        form.add_field("video", b"0", filename="a.mp4")
+        async with env.client.post("/api/v1/uploads", data=form, headers=headers) as r:
+            assert r.status == 400
+        assert not any(env.paths.upload_dir.iterdir())  # partial files removed
+        form = FormData()
+        form.add_field("meta", json.dumps({"name": "x", "duration": 2, "crossfade": 1.5}))
+        form.add_field("video", b"0", filename="a.mp4")
+        async with env.client.post("/api/v1/uploads", data=form, headers=headers) as r:
+            assert (await r.json())["error"]["code"] == "crossfade_too_long"
+        form = FormData()
+        form.add_field("video", b"0", filename="a.mp4")
+        async with env.client.post("/api/v1/uploads", data=form) as r:  # no CSRF token
+            assert r.status == 403
+
+
+@pytest.mark.integration
+async def test_upload_imports_scene(tmp_path: Path, tiny_video: Path) -> None:
+    async with web_env(tmp_path) as env:
+        await env.setup()
+        form = FormData()
+        meta = {"name": "My Fire", "duration": 2, "crossfade": 0.5, "play": True, "license": "CC0-1.0"}
+        form.add_field("meta", json.dumps(meta), content_type="application/json")
+        form.add_field("video", tiny_video.read_bytes(), filename="clip.mp4", content_type="video/mp4")
+        async with env.client.post("/api/v1/uploads", data=form, headers={"X-CSRF-Token": env.csrf}) as r:
+            assert r.status == 202, await r.text()
+            job = (await r.json())["job"]
+        for _ in range(240):
+            _, data = await env.req("GET", "/jobs")
+            j = next(x for x in data["jobs"] if x["id"] == job["id"])
+            if j["state"] in ("done", "failed", "cancelled"):
+                break
+            await asyncio.sleep(0.25)
+        assert j["state"] == "done", j
+        scene_dir = env.paths.user_scenes_dir / j["scene_id"]
+        assert (scene_dir / "scene.json").exists()
+        assert not any(env.paths.upload_dir.iterdir())  # upload removed after import
+        _, data = await env.req("GET", "/scenes")
+        assert j["scene_id"] in {s["id"] for s in data["scenes"]}
+        assert env.h.sup.desired_scene_id == j["scene_id"]

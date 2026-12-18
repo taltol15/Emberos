@@ -1,7 +1,7 @@
 # Naming investigation: "EmberOS"
 
-**Status: open - owner decision required before any public release.** The
-project has not been renamed.
+**Status: owner decision on 2026-12-18: the name stays "EmberOS".** The trademark
+checks below are still recommended before any public release; they have not been done.
 
 ## Preliminary findings (web search, 2026-12-15; not legal advice)
 - No identically named, prominent "EmberOS" product was found in a first search, but

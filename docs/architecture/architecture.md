@@ -21,7 +21,7 @@ Status: Phase 1 implemented (unvalidated on hardware); later phases designed.
  │                 │                                                     │ ALSA (vc4-hdmi) ──► HDMI audio│
  │                 └─ ControlServer: /run/emberos/control.sock (0660, group emberos, JSON lines)        │
  │                         ▲                         ▲                                                  │
- │                    emberctl (CLI)       Phase 2: emberos-web.service (FastAPI, user emberos-web)     │
+ │                    emberctl (CLI)       Phase 2: emberos-web.service (aiohttp, user emberos-web)       │
  │                                                    ▲  HTTP(S) on LAN, auth, CSRF, rate limits        │
  │                                                    │                                                 │
  │  Phase 3: emberos-helper (root, allowlisted actions: reboot, shutdown, hostname, timezone, wifi, CEC)│
@@ -37,8 +37,8 @@ Status: Phase 1 implemented (unvalidated on hardware); later phases designed.
 | `emberos-player.service` (`emberos.daemon`) | 1 | Python stdlib | user `emberos`, groups video/render/audio | Owns playback; must survive everything else failing |
 | mpv | 1 | (Debian package) | child of player service | Decode + present video, play audio |
 | `emberctl`, `emberos-diag`, `emberos-bench` | 1 | Python stdlib | invoking user (group `emberos` or root) | Local control and diagnostics |
-| `emberos-web.service` | 2 | Python, FastAPI, SQLite | user `emberos-web` | REST/WebSocket API, auth, static UI, uploads |
-| `emberos-scheduler` | 3 | inside web service | user `emberos-web` | Evaluate schedules, drive player/display |
+| `emberos-web.service` | 2 | Python, aiohttp (Debian), SQLite | user `emberos-web` | JSON API, auth, static UI, uploads and imports (ADR-0009) |
+| scheduler | 2 | inside web service | user `emberos-web` | Weekly rules: play / stop / TV standby through the control socket |
 | `emberos-helper` | 3 | Python | root, socket-activated | Narrow allowlist of privileged operations |
 
 Separation rationale (ADR-0005): the playback path has no network listener
