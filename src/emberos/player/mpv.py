@@ -84,6 +84,8 @@ def build_mpv_args(
     ]
     if cfg.vo in ("gpu", "gpu-next"):
         args.append(f"--gpu-context={cfg.gpu_context}")
+        if cfg.render_profile != "none":
+            args.append(f"--profile={cfg.render_profile}")
     if cfg.vo in ("gpu", "gpu-next", "drm") and cfg.gpu_context == "drm":
         if drm_device:
             args.append(f"--drm-device={drm_device}")

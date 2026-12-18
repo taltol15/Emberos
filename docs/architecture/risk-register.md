@@ -4,7 +4,7 @@ Likelihood/Impact: L/M/H. Owner: project lead unless noted. Reviewed: 2026-12-15
 
 | ID | Risk | L | I | Mitigation | Status |
 |---|---|---|---|---|---|
-| R-01 | mpv on Raspberry Pi OS Trixie does not use the hardware H.264 decoder with the chosen `hwdec`/`vo` combination | M | H | Candidate list + `emberos-bench` matrix (drm, v4l2m2m-copy, no); status reports `hwdec-current`; VLC kept as alternative backend | Open - H-03 |
+| R-01 | mpv on Raspberry Pi OS Trixie does not use the hardware H.264 decoder with the chosen `hwdec`/`vo` combination | M | H | Candidate list + `emberos-bench --matrix`; status reports `hwdec-current`; VLC kept as alternative backend | Mitigated for H.264 1080p30 on one Pi 4 (2026-12-18: zero-copy `v4l2m2m` + `--profile=fast`, see ADR-0003); soak pending |
 | R-02 | Visible/audible glitch at every loop boundary (seek flush in V4L2 decoder, AAC priming gap) | H | M | Loop test pattern + beep; authoring guide (closed GOP, matching A/V length, FLAC/Opus external audio); alternatives in ADR-0003 | Open - H-06/H-07 |
 | R-03 | No legally redistributable, high-quality fireplace footage available in time | M | H | Owner-recorded original footage (preferred), CC0/CC-BY sources with documented provenance; synthetic scene clearly labelled as test content | Open |
 | R-04 | SD card corruption from power loss | M | H | Minimal writes, atomic replace + fsync, bounded journald; overlayfs evaluation; documented recovery; no immunity claim | Open |

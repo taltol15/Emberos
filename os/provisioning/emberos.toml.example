@@ -4,11 +4,14 @@
 
 [player]
 # Video output: "gpu" (OpenGL ES via KMS/DRM) is the default on Raspberry Pi 4.
-vo = "gpu"
-gpu_context = "drm"
-# Ordered list of hardware decoding methods tried by mpv. PROVISIONAL:
-# validate on your hardware with `emberos-bench` (see docs/benchmarks).
-hwdec = "drm,v4l2m2m-copy,auto-safe"
+# Leave the playback-tuning keys commented out to get the defaults measured
+# for the current release; compare alternatives with `emberos-bench --matrix`.
+#vo = "gpu"
+#gpu_context = "drm"
+# Ordered list of hardware decoding methods tried by mpv.
+#hwdec = "v4l2m2m,drm,v4l2m2m-copy,auto-safe"
+# mpv render profile for vo=gpu/gpu-next: "fast" or "none".
+#render_profile = "fast"
 # "auto" picks the first connected HDMI output.
 drm_device = "auto"
 drm_connector = "auto"

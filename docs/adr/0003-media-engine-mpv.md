@@ -21,8 +21,23 @@ Options evaluated (desk research; hardware evaluation pending):
 
 ## Decision
 mpv is the first backend, behind the `PlayerBackend` interface. Configuration:
-`--vo=gpu --gpu-context=drm --hwdec=drm,v4l2m2m-copy,auto-safe --idle=yes --loop-file=inf`.
-The hwdec list is **provisional** until measured with `emberos-bench`.
+`--vo=gpu --gpu-context=drm --profile=fast --hwdec=v4l2m2m,drm,v4l2m2m-copy,auto-safe --idle=yes --loop-file=inf`.
+
+### Update 2026-12-18 (first hardware measurement)
+The original provisional list was `--hwdec=drm,v4l2m2m-copy,auto-safe` without a render profile.
+Measured on a Raspberry Pi 4 Model B Rev 1.5 at 1080p60 output, H.264 1080p30 content
+([results](../benchmarks/results/2026-12-18-rpi4b-rev1.5-bench-matrix-1080p30.md)):
+- `hwdec=drm` does not decode H.264 on the Pi 4 (falls back to software); H.264 uses the
+  stateful V4L2 M2M decoder. `drm` stays in the list for HEVC (v4l2-request).
+- With mpv's default `vo=gpu` renderer, about 15 frames/s were dropped by the VO, whatever the
+  decoder (software decoding too): the GL render path, not decoding, was the bottleneck.
+- `--profile=fast` removed the drops. Zero-copy `v4l2m2m` used about 5% CPU, half of
+  `v4l2m2m-copy` + `fast` (16%).
+- `gpu-next` + `v4l2m2m` also had no drops at about 6% CPU; it is the first alternative.
+- `vo=drm` used 68% CPU (software conversion/scaling) and is not suitable.
+
+New default: `vo=gpu`, `render_profile=fast`, `hwdec=v4l2m2m,drm,v4l2m2m-copy,auto-safe`.
+This still needs H-13 (120 s) and H-15 (72 h soak) on the default. The HEVC path is unmeasured.
 
 ## Consequences
 - Health checks can use real playback progress and decoder status.

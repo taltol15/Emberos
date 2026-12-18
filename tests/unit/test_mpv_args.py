@@ -66,3 +66,17 @@ def test_fit_modes() -> None:
             audio_device=None,
         )
         assert expect in args
+
+
+def _args(cfg: PlayerConfig) -> list[str]:
+    return build_mpv_args(
+        cfg, Path("/run/x.sock"), volume=50, muted=False, drm_device=None, drm_connector=None, audio_device=None
+    )
+
+
+def test_render_profile() -> None:
+    assert "--profile=fast" in _args(PlayerConfig())
+    assert not any(a.startswith("--profile") for a in _args(replace(PlayerConfig(), render_profile="none")))
+    assert not any(a.startswith("--profile") for a in _args(replace(PlayerConfig(), vo="drm")))
+    cfg = parse_config({"player": {"render_profile": "evil"}})
+    assert cfg.player.render_profile == "fast" and cfg.errors

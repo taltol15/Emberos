@@ -53,19 +53,21 @@ class Variant:
     name: str
     hwdec: str
     vo: str | None = None  # None: from config
+    render_profile: str | None = None  # None: from config; "fast" | "none"
     extra: tuple[str, ...] = ()
 
 
 # Raspberry Pi 4 candidate matrix (see docs/benchmarks/methodology.md).
 PI4_MATRIX: tuple[Variant, ...] = (
-    Variant("gpu+v4l2m2m-copy", "v4l2m2m-copy", "gpu"),
-    Variant("gpu+v4l2m2m", "v4l2m2m", "gpu"),
-    Variant("gpu+v4l2m2m-copy+fast", "v4l2m2m-copy", "gpu", ("--profile=fast",)),
-    Variant("gpu+v4l2m2m+fast", "v4l2m2m", "gpu", ("--profile=fast",)),
-    Variant("gpu+v4l2m2m+resample", "v4l2m2m", "gpu", ("--video-sync=display-resample",)),
-    Variant("gpu-next+v4l2m2m", "v4l2m2m", "gpu-next"),
+    Variant("gpu+v4l2m2m-copy", "v4l2m2m-copy", "gpu", "none"),
+    Variant("gpu+v4l2m2m", "v4l2m2m", "gpu", "none"),
+    Variant("gpu+v4l2m2m-copy+fast", "v4l2m2m-copy", "gpu", "fast"),
+    Variant("gpu+v4l2m2m+fast", "v4l2m2m", "gpu", "fast"),
+    Variant("gpu+v4l2m2m+resample", "v4l2m2m", "gpu", "none", ("--video-sync=display-resample",)),
+    Variant("gpu-next+v4l2m2m", "v4l2m2m", "gpu-next", "none"),
+    Variant("gpu-next+v4l2m2m+fast", "v4l2m2m", "gpu-next", "fast"),
     Variant("drm+v4l2m2m", "v4l2m2m", "drm"),
-    Variant("gpu+software", "no", "gpu"),
+    Variant("gpu+software", "no", "gpu", "none"),
 )
 
 # Benchmark-only options that the player config deliberately rejects.
@@ -247,6 +249,7 @@ def markdown(result: dict[str, Any]) -> str:
         "media_codec",
         "duration_s",
         "vo",
+        "render_profile",
         "audio_device",
         "mpv_extra_args",
     ):
@@ -352,6 +355,7 @@ def main(argv: list[str] | None = None) -> int:
         "display_connector": output.name if output else None,
         "display_mode": pc.drm_mode,
         "vo": pc.vo,  # default; matrix variants override it
+        "render_profile": pc.render_profile,
         "audio_device": audio,
         "mpv_extra_args": " ".join(ns.mpv_arg) or None,
         "media": str(ns.media),
@@ -378,7 +382,13 @@ def main(argv: list[str] | None = None) -> int:
         sock = Path(tmp) / "mpv.sock"
         for v in variants:
             print(f"== {v.name}: {ns.duration:.0f}s ...", flush=True)
-            vcfg = replace(pc, hwdec=v.hwdec, vo=v.vo or pc.vo, extra_args=(*pc.extra_args, *v.extra, *ns.mpv_arg))
+            vcfg = replace(
+                pc,
+                hwdec=v.hwdec,
+                vo=v.vo or pc.vo,
+                render_profile=v.render_profile or pc.render_profile,
+                extra_args=(*pc.extra_args, *v.extra, *ns.mpv_arg),
+            )
             args = build_mpv_args(
                 vcfg,
                 sock,
@@ -391,7 +401,12 @@ def main(argv: list[str] | None = None) -> int:
             run = asyncio.run(run_one(args, sock, ns.media, ns.duration, ns.interval))
             run["summary"] = summarize(run)
             run["mpv_args"] = args
-            run["variant"] = {"vo": vcfg.vo, "hwdec": v.hwdec, "extra": list(v.extra)}
+            run["variant"] = {
+                "vo": vcfg.vo,
+                "hwdec": v.hwdec,
+                "render_profile": vcfg.render_profile,
+                "extra": list(v.extra),
+            }
             result["runs"][v.name] = run
             print(json.dumps(run["summary"], indent=2))
             time.sleep(3)

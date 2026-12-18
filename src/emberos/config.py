@@ -71,9 +71,12 @@ class PlayerConfig:
     mpv_binary: str = "mpv"
     vo: str = "gpu"
     gpu_context: str = "drm"
-    # Ordered candidate list. Provisional until validated on hardware (see
-    # docs/benchmarks/hardware-test-plan.md, H-03/H-04).
-    hwdec: str = "drm,v4l2m2m-copy,auto-safe"
+    # Ordered candidate list, measured on a Raspberry Pi 4 (docs/benchmarks/results):
+    # zero-copy v4l2m2m for H.264, drm (v4l2-request) for HEVC, then copy/auto fallbacks.
+    hwdec: str = "v4l2m2m,drm,v4l2m2m-copy,auto-safe"
+    # mpv built-in render profile for vo=gpu/gpu-next. "fast" removed the VO frame
+    # drops measured with the default renderer on a Raspberry Pi 4; "none" disables it.
+    render_profile: str = "fast"
     drm_device: str = "auto"
     drm_connector: str = "auto"
     drm_mode: str = "preferred"
@@ -162,6 +165,7 @@ def _check(section: str, key: str, value: Any, default: Any, errors: list[str]) 
         "player.mpv_binary": lambda v: re.match(r"^(/[A-Za-z0-9_./-]+|mpv)$", v),
         "player.vo": lambda v: v in ("gpu", "gpu-next", "drm", "null"),
         "player.gpu_context": lambda v: v in ("drm", "auto"),
+        "player.render_profile": lambda v: v in ("fast", "none"),
         "player.hwdec": lambda v: _HWDEC_RE.match(v),
         "player.drm_device": lambda v: v == "auto" or re.match(r"^/dev/dri/card\d{1,2}$", v),
         "player.drm_connector": lambda v: v == "auto" or re.match(r"^[A-Za-z0-9-]{1,32}$", v),

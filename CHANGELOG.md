@@ -5,6 +5,11 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- Playback default after the first Raspberry Pi 4 measurement: `render_profile = "fast"` and
+  `hwdec = "v4l2m2m,drm,v4l2m2m-copy,auto-safe"` (zero-copy H.264); see ADR-0003.
+  The example config now leaves these keys commented out so defaults apply.
+
 ### Fixed
 - Dropped-frame counts in `emberctl status` and `emberos-bench` are now accumulated across
   loop restarts (mpv resets its counters on every loop of a looped file).
