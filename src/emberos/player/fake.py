@@ -30,6 +30,7 @@ class FakeBackend(PlayerBackend):
         self.fail_start = 0  # number of upcoming start() calls that fail
         self.fail_paths: set[Path] = set()
         self.hang_probe = False
+        self.drops_per_s = 0.0  # simulated vo drops; reset on each loop like mpv
         self.starts = 0
         self.loads: list[MediaSpec] = []
 
@@ -110,7 +111,7 @@ class FakeBackend(PlayerBackend):
             path=str(self._media.video) if self._media else None,
             hwdec="fake",
             video_codec="h264" if self._media else None,
-            dropped_frames=0,
+            dropped_frames=int(self._pos * self.drops_per_s),
             decoder_dropped_frames=0,
             volume=float(self.volume),
             muted=self.muted,

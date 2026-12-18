@@ -25,7 +25,7 @@ from typing import Any
 from . import __version__
 from .config import VIDEO_FITS, Config
 from .display import Connector, display_signature, select_output
-from .player.base import MediaSpec, PlaybackProbe, PlayerBackend, PlayerError
+from .player.base import DropCounter, MediaSpec, PlaybackProbe, PlayerBackend, PlayerError
 from .scenes.library import SceneLibrary
 from .scenes.manifest import Scene
 from .state import StateStore, UserState
@@ -92,6 +92,8 @@ class Supervisor:
         self.last_pos: float | None = None
         self.last_progress_at = 0.0
         self.last_probe: PlaybackProbe | None = None
+        self.vo_drops = DropCounter()
+        self.dec_drops = DropCounter()
         self.last_error: str | None = None
         self.output: Connector | None = None
         self.display_sig: Any = None
@@ -344,6 +346,8 @@ class Supervisor:
         self.loaded_at = now
         self.last_progress_at = now
         self.last_pos = None
+        self.vo_drops.reset()
+        self.dec_drops.reset()
         self.state = PlayerState.PAUSED if self.user.paused else PlayerState.PLAYING
         self._event("scene", f"playing {scene.id}")
         if scene.synthetic:
@@ -359,6 +363,8 @@ class Supervisor:
             await self._fail(f"player not responding: {exc}")
             return
         self.last_probe = probe
+        self.vo_drops.feed(probe.dropped_frames)
+        self.dec_drops.feed(probe.decoder_dropped_frames)
         if self.user.stopped or self.playing_scene is None:
             return
         in_grace = now - self.loaded_at < self.h.startup_grace
@@ -508,8 +514,10 @@ class Supervisor:
                 "width": p.width if p else None,
                 "height": p.height if p else None,
                 "fps": p.fps if p else None,
-                "dropped_frames": p.dropped_frames if p else None,
-                "decoder_dropped_frames": p.decoder_dropped_frames if p else None,
+                # totals since the current scene was loaded (across loop resets)
+                "dropped_frames": self.vo_drops.total if p else None,
+                "decoder_dropped_frames": self.dec_drops.total if p else None,
+                "playing_for": round(now - self.loaded_at, 1) if p and self.playing_scene else None,
             },
             "display": {
                 "connected": self.output is not None,

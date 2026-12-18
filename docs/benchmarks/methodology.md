@@ -16,14 +16,23 @@ emberos-bench --media /opt/emberos/scenes/synthetic-fireplace/video.mp4 \
   --storage "SanDisk Extreme 32GB A2" --out ~/bench
 sudo systemctl start emberos-player
 ```
-Default hwdec matrix: `drm`, `v4l2m2m-copy`, `no` (software reference).
+Default: the configured `vo` with hwdec `v4l2m2m-copy`, `v4l2m2m`, `no` (software reference).
+`--hwdec X` (repeatable) picks hwdec values; `--matrix` runs the Raspberry Pi 4 candidate
+matrix instead (vo `gpu`/`gpu-next`/`drm`, zero-copy `v4l2m2m` vs `v4l2m2m-copy`,
+`--profile=fast`, `--video-sync=display-resample`, software reference). `--mpv-arg=--opt=value`
+adds an option to every run (same allowlist rules as `player.extra_args`, plus `--profile=fast`).
+Audio goes to the same HDMI ALSA device the player service would use.
+
+Note: `hwdec=drm` does not apply to H.264 on the Pi 4 (H.264 uses the stateful V4L2 M2M
+decoder); it silently falls back to software decoding and is therefore not in the matrix.
 For the reference content use H.264 High, 1080p30, AAC 48 kHz (synthetic fireplace or a production scene).
 
 ## What is measured (every 0.5 s, after a 2 s warm-up)
 | Metric | Source | Notes |
 |---|---|---|
 | Decoder in use | mpv `hwdec-current` | evidence of HW decoding as seen by mpv |
-| Dropped frames | mpv `frame-drop-count` (VO), `decoder-frame-drop-count` | counters, delta over the run |
+| Dropped frames | mpv `frame-drop-count` (VO), `decoder-frame-drop-count` | mpv resets these when a looped file restarts; the tool accumulates across resets and reports the total and drops/s |
+| Frame pacing | mpv `display-fps`, `estimated-vf-fps`, `mistimed-frame-count`, `vo-delayed-frame-count` | raw samples in JSON |
 | mpv CPU | `/proc/<pid>/stat` utime+stime / CLK_TCK / wall / ncpu | % of total 4-core capacity |
 | System CPU | `/proc/stat` | % of total |
 | mpv memory | `/proc/<pid>/smaps_rollup` Rss, Pss | PSS splits shared pages fairly |

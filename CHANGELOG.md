@@ -5,7 +5,13 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- Dropped-frame counts in `emberctl status` and `emberos-bench` are now accumulated across
+  loop restarts (mpv resets its counters on every loop of a looped file).
+- `emberos-bench` routes audio to the same HDMI ALSA device as the player service.
+
 ### Added
+- `emberos-bench --matrix` (Raspberry Pi 4 vo/hwdec candidate matrix) and `--mpv-arg`.
 - Phase 0: product requirements, architecture, threat model, ADRs 0001-0008, risk register,
   hardware test plan, benchmark methodology, media and compliance plans.
 - Phase 1 playback appliance:

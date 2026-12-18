@@ -32,7 +32,8 @@ def print_status(st: dict[str, Any]) -> None:
         f"  video            {p['video_codec'] or '-'} {p['width'] or '?'}x{p['height'] or '?'}"
         f" @ {p['fps'] or '?'} fps",
         f"  hwdec            {p['hwdec'] or '-'}  (hardware decoding: {p['hardware_decoding']})",
-        f"  dropped frames   vo={p['dropped_frames']} decoder={p['decoder_dropped_frames']}",
+        f"  dropped frames   vo={p['dropped_frames']} decoder={p['decoder_dropped_frames']}"
+        f" (since scene start, {p.get('playing_for') or 0:.0f}s ago)",
         f"  display          {st['display']['connector'] or 'none'} {st['display']['device'] or ''}",
         f"  restarts         {st['health']['total_restarts']} (last error: {st['health']['last_error'] or '-'})",
         f"  warnings         {', '.join(st['warnings']) or 'none'}",

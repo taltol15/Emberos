@@ -93,6 +93,14 @@ async def test_boot_plays_default_scene(h: Harness) -> None:
     assert h.sup.total_restarts == 0
 
 
+async def test_dropped_frames_accumulate_across_loops(h: Harness) -> None:
+    await h.boot()
+    h.backend.drops_per_s = 10
+    await h.run_for(50)  # 20 s file: wraps twice, the raw counter resets each time
+    total = h.sup.status()["player"]["dropped_frames"]
+    assert total >= 450  # raw counter alone would never exceed 200
+
+
 async def test_crash_is_recovered_with_backoff(h: Harness) -> None:
     await h.boot()
     h.backend.crash()

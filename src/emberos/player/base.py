@@ -86,3 +86,32 @@ class PlayerBackend(abc.ABC):
     @abc.abstractmethod
     async def probe(self) -> PlaybackProbe:
         """Sample playback state. Raises PlayerError if the player does not answer."""
+
+
+class DropCounter:
+    """Accumulates an mpv drop counter across resets.
+
+    mpv resets ``frame-drop-count`` / ``decoder-frame-drop-count`` when the
+    file loops (observed on Raspberry Pi 4, mpv 0.40), so the raw value is
+    only "drops since the last loop start". This keeps a running total.
+    """
+
+    def __init__(self) -> None:
+        self.total = 0
+        self._last: int | None = None
+
+    def reset(self) -> None:
+        self.total = 0
+        self._last = None
+
+    def feed(self, raw: int | None) -> int:
+        if raw is None:
+            return self.total
+        if self._last is None:
+            self.total += raw
+        elif raw >= self._last:
+            self.total += raw - self._last
+        else:  # counter was reset (loop/seek): everything since then is new
+            self.total += raw
+        self._last = raw
+        return self.total
