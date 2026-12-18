@@ -7,7 +7,7 @@ a real Raspberry Pi 4.
 | Phase | Content | Status |
 |---|---|---|
 | 0 | Architecture, ADRs, threat model, plans | Done (living documents) |
-| 1 | Playback appliance: mpv/DRM, loop, autostart, watchdog, fallback, diagnostics, installer | Implemented, **awaiting hardware validation checkpoint** |
+| 1 | Playback appliance: mpv/DRM, loop, autostart, watchdog, fallback, diagnostics, installer | Implemented; H-01..H-13 passed on one Pi 4 (2026-12-18, crackle audibility open); **H-14 and H-15 pending** |
 | 2 | Management platform: FastAPI API, auth, SQLite, web UI (EN/HE, RTL), uploads, scene library, mDNS | Not started (blocked on Phase 1 checkpoint) |
 | 3 | Appliance: scheduler, display power (CEC/DPMS), first-boot provisioning, backup/restore, storage mgmt, overlay FS | Not started |
 | 4 | Distribution: image CI, release artifacts, SBOM, signing, secret/license scanning, docs | Partially scaffolded |
