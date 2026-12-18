@@ -55,3 +55,26 @@ def test_import_end_to_end(tiny_video: Path, tmp_path: Path, monkeypatch: pytest
     # existing id is refused without --force; bad id refused
     assert main([str(tiny_video), "--id", "my-fire", "--out", str(out)]) == 2
     assert main([str(tiny_video), "--id", "Bad_ID", "--out", str(out)]) == 2
+
+
+def test_two_step_fallback(tiny_video: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """If the one-step crossfade encode fails, the two-step path must still produce a scene."""
+    monkeypatch.setenv("EMBEROS_ROOT", str(tmp_path / "root"))
+    real_run = subprocess.run
+    calls: list[list[str]] = []
+
+    def flaky_run(cmd: list[str], *a: object, **kw: object) -> object:
+        calls.append(cmd)
+        if len(calls) == 2:  # first call is ffprobe, second the one-step encode
+            raise subprocess.CalledProcessError(234, cmd)
+        return real_run(cmd, *a, **kw)  # type: ignore[call-overload]
+
+    monkeypatch.setattr("emberos.tools.import_scene.subprocess.run", flaky_run)
+    out = tmp_path / "scenes"
+    rc = main([str(tiny_video), "--id", "fb", "--crossfade", "0.5", "--preset", "ultrafast", "--out", str(out)])
+    assert rc == 0
+    assert any(str(c[-1]).endswith("intermediate.mkv") for c in calls)
+    durations = _ffprobe(load_scene(out / "fb").video_path)
+    assert durations["video"] == pytest.approx(1.5, abs=0.05)
+    assert durations["audio"] == pytest.approx(1.5, abs=0.05)
+    assert not (out / "fb" / "intermediate.mkv").exists()

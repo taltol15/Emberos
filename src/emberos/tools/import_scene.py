@@ -85,7 +85,9 @@ def make_plan(source_duration: float, start: float, duration: float | None, cros
     return Plan(start=start, length=round(length, 3), crossfade=crossfade)
 
 
-def filter_graph(plan: Plan, *, fps: int, max_height: int, audio_input: str | None, gain_db: float) -> str:
+def filter_graph(
+    plan: Plan, *, fps: int, max_height: int, audio_input: str | None, gain_db: float, edge_fades: bool = True
+) -> str:
     """ffmpeg -filter_complex for video [v] and, if audio_input is given, audio [a].
 
     Loop construction with crossfade X over a segment of length L: the output is
@@ -101,8 +103,10 @@ def filter_graph(plan: Plan, *, fps: int, max_height: int, audio_input: str | No
     parts: list[str] = []
     if x > 0:
         parts.append(f"{v},split[va][vb]")
-        parts.append(f"[va]trim=start={x},setpts=PTS-STARTPTS[vm]")
-        parts.append(f"[vb]trim=end={x},setpts=PTS-STARTPTS[vh]")
+        # fps= again on each branch: xfade needs a known constant frame rate on
+        # both inputs, and some FFmpeg versions lose it after trim (FFmpeg 7.1).
+        parts.append(f"[va]trim=start={x},setpts=PTS-STARTPTS,fps={fps}[vm]")
+        parts.append(f"[vb]trim=end={x},setpts=PTS-STARTPTS,fps={fps}[vh]")
         parts.append(f"[vm][vh]xfade=transition=fade:duration={x}:offset={round(length - 2 * x, 3)},format=yuv420p[v]")
     else:
         parts.append(f"{v}[v]")
@@ -120,6 +124,8 @@ def filter_graph(plan: Plan, *, fps: int, max_height: int, audio_input: str | No
             delay = round(off * 1000)
             parts.append(f"[ab]atrim=end={x},asetpts=PTS-STARTPTS,afade=t=in:d={x}:curve=tri,adelay={delay}:all=1[ah]")
             parts.append("[am][ah]amix=inputs=2:duration=first:normalize=0[a]")
+        elif not edge_fades:
+            parts.append(f"{a}[a]")
         else:
             fade_out = round(length - 0.02, 3)
             parts.append(f"{a},afade=t=in:d=0.02,afade=t=out:st={fade_out}:d=0.02[a]")
@@ -157,17 +163,27 @@ def ffmpeg_command(
     gain_db: float,
     preset: str,
     crf: int,
+    intermediate: bool = False,
 ) -> list[str]:
+    """Encode command. intermediate=True: normalise only (CFR, scaled, near-lossless MKV)."""
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-stats", "-y"]
-    cmd += ["-ss", str(plan.start), "-t", str(plan.length), "-i", str(src)]
+    # -reinit_filter 0: keep one filter graph even if frame properties change mid-stream
+    cmd += ["-reinit_filter", "0", "-ss", str(plan.start), "-t", str(plan.length), "-i", str(src)]
     audio_input: str | None = None
     if audio is not None:
         cmd += ["-stream_loop", "-1", "-i", str(audio)]
         audio_input = "1:a:0"
     elif use_source_audio:
         audio_input = "0:a:0"
-    graph = filter_graph(plan, fps=fps, max_height=max_height, audio_input=audio_input, gain_db=gain_db)
+    graph = filter_graph(
+        plan, fps=fps, max_height=max_height, audio_input=audio_input, gain_db=gain_db, edge_fades=not intermediate
+    )
     cmd += ["-filter_complex", graph, "-map", "[v]"]
+    if intermediate:
+        cmd += ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "12", "-pix_fmt", "yuv420p"]
+        if audio_input is not None:
+            cmd += ["-map", "[a]", "-c:a", "pcm_s16le"]
+        return [*cmd, "-t", str(plan.length), str(out)]
     cmd += [
         "-c:v",
         "libx264",
@@ -192,6 +208,48 @@ def ffmpeg_command(
         cmd += ["-map", "[a]", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2"]
     cmd += ["-t", str(plan.output_duration), "-movflags", "+faststart", str(out)]
     return cmd
+
+
+def two_step_encode(ns: argparse.Namespace, tmp: Path, video: Path, plan: Plan, use_source_audio: bool) -> None:
+    """Fallback: first a constant-frame-rate intermediate, then the crossfade from it."""
+    mid = tmp / "intermediate.mkv"
+    try:
+        subprocess.run(
+            ffmpeg_command(
+                ns.ffmpeg,
+                ns.video,
+                mid,
+                Plan(start=plan.start, length=plan.length, crossfade=0.0),
+                audio=ns.audio,
+                use_source_audio=use_source_audio,
+                fps=ns.fps,
+                max_height=ns.max_height,
+                gain_db=ns.audio_gain,
+                preset="ultrafast",
+                crf=12,
+                intermediate=True,
+            ),
+            check=True,
+        )
+        has_audio = ns.audio is not None or use_source_audio
+        subprocess.run(
+            ffmpeg_command(
+                ns.ffmpeg,
+                mid,
+                video,
+                Plan(start=0.0, length=plan.length, crossfade=plan.crossfade),
+                audio=None,
+                use_source_audio=has_audio,
+                fps=ns.fps,
+                max_height=ns.max_height,
+                gain_db=0.0,
+                preset=ns.preset,
+                crf=ns.crf,
+            ),
+            check=True,
+        )
+    finally:
+        mid.unlink(missing_ok=True)
 
 
 def build_manifest(ns: argparse.Namespace, video: Path, plan: Plan, has_audio: bool, height: int) -> dict[str, Any]:
@@ -339,7 +397,13 @@ def run(ns: argparse.Namespace) -> Path:
             preset=ns.preset,
             crf=ns.crf,
         )
-        subprocess.run(cmd, check=True)
+        try:
+            subprocess.run(cmd, check=True)
+        except subprocess.CalledProcessError:
+            if plan.crossfade <= 0:
+                raise
+            print("one-step encode failed; retrying in two steps (normalise, then crossfade) ...", flush=True)
+            two_step_encode(ns, tmp, video, plan, use_source_audio)
         subprocess.run(
             [
                 *(ns.ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-ss", "1", "-i", str(video)),
