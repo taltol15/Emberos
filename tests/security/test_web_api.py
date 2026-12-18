@@ -555,3 +555,20 @@ async def test_wifi_from_the_setup_network(tmp_path: Path) -> None:
             assert data["setup_wifi"]["switching_to"] == "Home"
         finally:
             task.cancel()
+
+
+async def test_storage_view_and_cleanup(tmp_path: Path) -> None:
+    async with web_env(tmp_path) as env:
+        await env.setup()
+        (env.paths.user_scenes_dir / ".gone.import").mkdir()
+        env.paths.upload_dir.mkdir(parents=True, exist_ok=True)
+        (env.paths.upload_dir / "x.part").write_bytes(b"1234")
+        st, data = await env.req("GET", "/storage")
+        assert st == 200 and data["leftover_count"] == 2 and not data["busy"]
+        assert [s["id"] for s in data["scenes"]] == ["rain"]  # user scenes only
+        async with env.state.upload_lock:
+            st, data = await env.req("POST", "/storage/cleanup")
+            assert st == 409 and data["error"]["code"] == "busy"
+        st, data = await env.req("POST", "/storage/cleanup")
+        assert st == 200 and data["removed"] == 2
+        assert (env.paths.user_scenes_dir / "rain").exists()

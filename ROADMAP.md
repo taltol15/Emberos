@@ -9,7 +9,7 @@ a real Raspberry Pi 4.
 | 0 | Architecture, ADRs, threat model, plans | Done (living documents) |
 | 1 | Playback appliance: mpv/DRM, loop, autostart, watchdog, fallback, diagnostics, installer | Checkpoint closed by owner decision on 2026-12-18: H-01..H-14 passed on one Pi 4; H-15 (72 h soak) NOT RUN, waived by the owner and moved to Phase 5; crackle audibility not verified |
 | 2 | Management platform: aiohttp API, auth, SQLite, web UI (EN/HE, RTL), uploads with import, scene library, mDNS, weekly schedule, CEC TV power | Implemented 2026-12-18; automated tests pass on x86-64; on one Pi 4: W-01..W-05, W-07 (owner observation) and W-08 passed; W-06 failed on a monitor without CEC (re-test on a CEC TV) (see below) |
-| 3 | Appliance: HTTPS (local CA), privileged helper (reboot, hostname, timezone, Wi-Fi), first-boot provisioning, backup/restore, scene package import/export, overlay FS | Not started (scheduler and CEC power were pulled into Phase 2) |
+| 3 | Appliance: HTTPS (local CA), privileged helper (reboot, hostname, timezone, Wi-Fi), first-boot provisioning, backup/restore, scene package import/export, storage view, overlay FS | Implemented 2026-12-18 except the overlay root (evaluated and deferred, ADR-0008); automated tests pass on x86-64, including a real systemd container; NOT yet verified on a Pi (P3 checks below, all not run) |
 | 4 | Distribution: image CI, release artifacts, SBOM, signing, secret/license scanning, docs | Partially scaffolded |
 | 5 | Beta: hardware benchmarks, 72 h soak (H-15, waived at the Phase 1 checkpoint), security review, RC | Not started |
 
@@ -35,6 +35,23 @@ Results: docs/benchmarks/results/2026-12-18-rpi4b-rev1.5-web-checks.md
 | W-06 | TV on/standby button (HDMI-CEC; depends on the TV) | FAIL on a Lenovo monitor (likely no CEC); false success report fixed; re-test on a CEC TV |
 | W-07 | A schedule rule a few minutes ahead fires and ends as expected | PASS (owner observation, times not checked in the log) |
 | W-08 | `sudo emberos-webctl reset-password` returns to setup mode | PASS (2026-12-18) |
+
+## Phase 3 hardware checks (owner, on the Pi)
+
+| ID | Check | Status |
+|---|---|---|
+| P3-01 | Restart and shut down from the System page | Not run |
+| P3-02 | Rename the device; the page opens at the new `.local` name (HTTP and HTTPS) | Not run |
+| P3-03 | Change the time zone; the clock and schedule follow it | Not run |
+| P3-04 | Wi-Fi: scan, connect to a network, forget it | Not run |
+| P3-05 | HTTPS: install the device certificate on an iPhone and an Android phone; `https://<name>.local/` opens without a warning; the fingerprint matches `sudo emberos-webctl ca-fingerprint` | Not run |
+| P3-06 | HTTPS by IP address after the address changed (new certificate within 5 minutes) | Not run |
+| P3-07 | Download a scene, delete it, add the file back; it plays | Not run |
+| P3-08 | Settings backup and restore (with and without device name and time zone) | Not run |
+| P3-09 | First start without a network: the TV shows the setup network and password; a phone joins it, sets the password, picks the home Wi-Fi; the device switches | Not run |
+| P3-10 | The setup network closes once the device is online and does not reopen while online | Not run |
+| P3-11 | Storage view and clean-up after an interrupted upload | Not run |
+| P3-12 | Playback stays smooth while a scene file is added (dropped frames in `emberctl status`) | Not run |
 
 ## Explicitly not in V1
 

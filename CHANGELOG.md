@@ -25,6 +25,11 @@ versioning: [SemVer](https://semver.org/).
   network (new random WPA2 password, shown on the TV), lets the owner pick the home Wi-Fi on
   the System page, and closes it when online or after 30 minutes.
 
+- Storage view on the System page (free space, scenes by size, delete) and clean-up of
+  leftovers of interrupted uploads, also done automatically when the web service starts.
+- ADR-0008: the read-only overlay root was evaluated and deferred (it would drop scenes,
+  passwords, Wi-Fi and name changes at every restart without a separate data partition).
+
 ### Fixed (Phase 3)
 - After renaming the device, `<new-name>.local` was refused (421) until the web service
   restarted: with `ProtectHostname=yes` it kept the old name. The name is now read from

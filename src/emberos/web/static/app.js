@@ -744,6 +744,7 @@ function systemView() {
   root.append(
     h("h2", { text: t("device") }), deviceSection(),
     h("h2", { text: "Wi-Fi" }), wifiSection(),
+    h("h2", { text: t("storage_title") }), storageSection(),
     h("h2", { text: t("backup_title") }), backupSection(),
     h("h2", { text: t("security") }), httpsSection(), h("section", { class: "card" }, form),
     h("h2", { text: t("language") }), h("section", { class: "card" }, langSwitch()),
@@ -815,6 +816,49 @@ function httpsSection() {
         info.expires ? h("bdi", { dir: "ltr", text: info.expires }) : null),
     );
   })();
+  return box;
+}
+
+function fmtBytes(n) {
+  // isolated, so "59.1 GB" keeps its order inside Hebrew text
+  const v = n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(1)} GB` : `${Math.max(0, Math.round(n / 2 ** 20))} MB`;
+  return `\u2066${v}\u2069`;
+}
+
+function storageSection() {
+  const box = h("section", { class: "card" }, h("p", { class: "muted", text: t("loading") }));
+  async function load() {
+    let u;
+    try { u = await api("GET", "/storage"); } catch (e) { box.replaceChildren(h("p", { class: "error", text: errText(e) })); return; }
+    const bar = h("div", { class: "bar" }, h("i"));
+    bar.firstChild.style.width = `${Math.min(100, Math.round((u.used_bytes / u.total_bytes) * 100))}%`;
+    const low = u.free_bytes < u.min_free_bytes * 1.5;
+    const rows = u.scenes.map((sc) => h("li", { class: "row spread" },
+      h("bdi", { text: sc.name }),
+      h("span", { class: "row" }, h("span", { class: "muted", dir: "ltr", text: fmtBytes(sc.bytes) }),
+        h("button", {
+          class: "danger", text: t("scene_delete"),
+          onclick: async () => {
+            if (!confirm(t("scene_delete_confirm", { name: sc.name }))) return;
+            try { await api("DELETE", `/scenes/${encodeURIComponent(sc.id)}`); toast(t("saved")); load(); } catch (e) { toast(errText(e), true); }
+          },
+        }))));
+    box.replaceChildren(
+      h("p", { class: low ? "warn" : null }, t("storage_free", { free: fmtBytes(u.free_bytes), total: fmtBytes(u.total_bytes) })),
+      bar,
+      h("p", { class: "muted", text: t("storage_scenes", { size: fmtBytes(u.scenes_bytes), n: u.scenes.length }) }),
+      rows.length ? h("ul", { class: "log storage-list" }, rows) : null,
+      u.leftover_count ? h("div", { class: "row spread" },
+        h("span", { class: "muted", text: t("storage_leftovers", { n: u.leftover_count, size: fmtBytes(u.leftover_bytes) }) }),
+        h("button", {
+          text: t("storage_clean"), disabled: u.busy,
+          onclick: async () => {
+            try { const r = await api("POST", "/storage/cleanup"); toast(t("storage_cleaned", { size: fmtBytes(r.freed_bytes) })); load(); } catch (e) { toast(errText(e), true); }
+          },
+        })) : null,
+    );
+  }
+  load();
   return box;
 }
 

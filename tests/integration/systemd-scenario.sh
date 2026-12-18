@@ -62,6 +62,12 @@ runuser -u emberos -- test -r $D/video.mp4
 [ -z "$(ls -A /var/lib/emberos-web/uploads)" ]
 curl -sf -b $J -H "X-CSRF-Token: $CSRF" -X DELETE $B/scenes/sandbox-fire >/dev/null
 [ ! -e $D ]
+# storage: leftovers of an interrupted import are listed and removed inside the sandbox
+runuser -u emberos-web -- mkdir /var/lib/emberos/scenes/.stale.import
+runuser -u emberos-web -- sh -c 'head -c 1000 /dev/zero > /var/lib/emberos/scenes/.stale.import/part.mp4'
+curl -sf -b $J $B/storage | python3 -c 'import sys,json; d=json.load(sys.stdin); assert d["leftover_count"] >= 1, d'
+curl -sf -b $J -H "X-CSRF-Token: $CSRF" -X POST $B/storage/cleanup >/dev/null
+[ ! -e /var/lib/emberos/scenes/.stale.import ]
 # privileged helper through the web API (socket activation, peer check, validation)
 DEV="$(curl -sf -b $J $B/device)"
 echo "device: $DEV"

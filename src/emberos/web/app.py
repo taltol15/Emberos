@@ -36,7 +36,7 @@ from ..scenes.library import SceneLibrary
 from ..scenes.manifest import AUDIO_EXTS, CATEGORIES, VIDEO_EXTS, ManifestError, ensure_inside, load_scene
 from ..systemd import notify
 from ..tools import import_scene
-from . import auth, backup, provisioning, scheduler, tls
+from . import auth, backup, provisioning, scheduler, storage, tls
 from .db import Database
 from .jobs import ImportManager
 from .player import PlayerClient, PlayerCommandError, PlayerUnavailable
@@ -738,6 +738,37 @@ async def system(request: web.Request) -> web.Response:
     )
 
 
+# ---------------------------------------------------------------- storage
+
+
+def _busy(s: WebState) -> bool:
+    return s.upload_lock.locked() or any(j.state in ("queued", "running") for j in s.jobs.jobs.values())
+
+
+async def storage_get(request: web.Request) -> web.Response:
+    s = st(request)
+    await asyncio.to_thread(s.library.refresh)
+    user = [
+        (sc.id, sc.name, sc.directory)
+        for sc in s.library.scenes.values()
+        if sc.directory.parent == s.paths.user_scenes_dir
+    ]
+    data = await asyncio.to_thread(storage.usage, s.paths.user_scenes_dir, s.paths.upload_dir, user)
+    data["busy"] = _busy(s)
+    data["min_free_bytes"] = s.cfg.web.min_free_mib * 2**20
+    return web.json_response(data)
+
+
+async def storage_cleanup(request: web.Request) -> web.Response:
+    s = st(request)
+    if _busy(s):
+        raise ApiError(409, "busy", "an upload or import is running")
+    async with s.upload_lock:
+        count, freed = await asyncio.to_thread(storage.clean, s.paths.user_scenes_dir, s.paths.upload_dir)
+    s.db.audit("storage_cleanup", f"{count} items, {freed // 2**20} MiB")
+    return web.json_response({"ok": True, "removed": count, "freed_bytes": freed})
+
+
 # ---------------------------------------------------------------- device (privileged helper)
 
 
@@ -1049,6 +1080,8 @@ def create_app(state: WebState) -> web.Application:
     r.add_get("/api/v1/schedule", schedule_get)
     r.add_put("/api/v1/schedule", schedule_put)
     r.add_get("/api/v1/system", system)
+    r.add_get("/api/v1/storage", storage_get)
+    r.add_post("/api/v1/storage/cleanup", storage_cleanup)
     r.add_get("/api/v1/settings/backup", settings_backup)
     r.add_post("/api/v1/settings/restore", settings_restore)
     r.add_get("/api/v1/device", device_get)
@@ -1187,6 +1220,10 @@ async def background(state: WebState) -> None:
 
 async def serve(cfg: Config, paths: Paths) -> None:
     state = build_state(cfg, paths)
+    # nothing runs yet, so anything left in the staging places is from an interrupted run
+    count, freed = await asyncio.to_thread(storage.clean, paths.user_scenes_dir, paths.upload_dir)
+    if count:
+        log.info("removed %d leftovers of interrupted uploads or imports (%d MiB)", count, freed // 2**20)
     app = create_app(state)
     runner = web.AppRunner(app, access_log=None, handle_signals=False)
     await runner.setup()

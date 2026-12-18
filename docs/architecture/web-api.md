@@ -34,12 +34,16 @@ get `421`.
 | GET | `/system` | yes | version, address, temperature, throttling, memory, storage, recent activity |
 | GET | `/settings/backup` | yes | settings file (JSON download): schedule, player settings, device name and time zone; no password, sessions or Wi-Fi passwords |
 | POST | `/settings/restore` | yes | body: a settings file. `?device=1` also applies the device name and time zone. Returns `{applied, skipped:[{item, reason}]}`; an invalid file is `400 invalid_backup` and changes nothing |
+| GET | `/storage` | yes | free and total space, user scenes by size, leftovers of interrupted uploads |
+| POST | `/storage/cleanup` | yes | remove the leftovers (`409 busy` while an upload or import runs) |
+| GET | `/tls` | yes | HTTPS status: port, CA fingerprint, names in the certificate, expiry |
+| GET | `/ca.crt` (not under `/api/v1`) | no | the device CA certificate; served over HTTP too (ADR-0011) |
 | GET | `/device` | yes | hostname, time zone, network devices (through emberos-helper); `available: false` without the helper |
 | GET | `/device/timezones` | yes | list of time zones |
 | POST | `/device/{reboot,poweroff}` | yes | scheduled 3 s later; at most one per minute (`409 busy`) |
 | PUT | `/device/hostname` `/device/timezone` | yes | `{hostname}`, `{timezone}` |
 | GET | `/wifi/scan` | yes | nearby networks: `ssid`, `signal`, `secure`, `in_use` |
-| POST | `/wifi/connect` `/wifi/forget` | yes | `{ssid, password}`, `{ssid}`; result `{connected, message}` |
+| POST | `/wifi/connect` `/wifi/forget` | yes | `{ssid, password}`, `{ssid}`; result `{connected, message}`. From the setup network: `202 {switching, ssid, address}` and the switch happens in the background; `/wifi/scan` then returns the list taken before the setup network opened (`cached: true`) |
 
 Upload `meta` fields: `name` (required), `start`, `duration` (2-1800 s), `crossfade`
 (0-10 s, at most a third of `duration`), `audio_gain`, `no_audio`, `license` (SPDX id),

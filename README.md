@@ -9,8 +9,10 @@ local network. No cloud, no account, no ads, no telemetry.
 
 > **Status: pre-alpha.** Phase 1 (playback appliance) passed hardware tests H-01..H-14 on
 > one Raspberry Pi 4 Model B (see `docs/benchmarks/results/`); the 72-hour soak test has not
-> been run. Phase 2 (web management page) is implemented and passes automated tests on
-> x86-64 Linux; it has not yet been verified on a Raspberry Pi. The only bundled scenes are
+> been run. Phase 2 (web management page) passed most of its checks on one Pi 4 (see
+> ROADMAP.md). Phase 3 (device settings, Wi-Fi setup, HTTPS, scene files, backup) is
+> implemented and passes automated tests on x86-64 Linux; it has not yet been verified on a
+> Raspberry Pi. The only bundled scenes are
 > *synthetic test scenes*; a legally redistributable fireplace video is still an open item
 > (see `docs/media/default-media-plan.md`). Your own footage can be added with the web page
 > or `emberos-import`.
@@ -29,7 +31,7 @@ local network. No cloud, no account, no ads, no telemetry.
 - Installer for an existing Raspberry Pi OS Lite 64-bit (Trixie), uninstaller.
 - pi-gen based image build definition (pinned upstream revision) - not yet run.
 
-## Phase 2: web management page (new, not yet verified on hardware)
+## Phase 2: web management page
 
 - Local page for phone or computer, English and Hebrew (RTL): scenes, play/pause/stop,
   volume, mute, picture fit, TV on/standby over HDMI-CEC where the TV supports it.
@@ -37,6 +39,16 @@ local network. No cloud, no account, no ads, no telemetry.
 - Weekly schedule (e.g. TV standby at night).
 - First setup with a code shown on the TV; no default password; LAN only.
   See [docs/installation/web-management.md](docs/installation/web-management.md).
+
+## Phase 3: appliance features (new, not yet verified on hardware)
+
+- Device name, time zone, restart and shutdown, Wi-Fi from the page, through a small root
+  helper with a fixed list of actions (ADR-0010).
+- First start without a network: a temporary setup Wi-Fi network with its password on the TV.
+- HTTPS with a certificate authority unique to each device, limited to `.local` names and
+  home-network addresses (ADR-0011).
+- Download a scene as a `.emberscene` file and add it to another device; settings backup and
+  restore; storage view and clean-up.
 
 ## Quick start (existing Raspberry Pi OS Lite)
 
