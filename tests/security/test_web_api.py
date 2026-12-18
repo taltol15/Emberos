@@ -327,3 +327,63 @@ async def test_device_endpoints_through_helper(tmp_path: Path) -> None:
             assert st == 403
         finally:
             task.cancel()
+
+
+@pytest.mark.integration
+async def test_scene_package_export_import(tmp_path: Path, tiny_video: Path) -> None:
+    import hashlib
+    import zipfile
+
+    async with web_env(tmp_path) as env:
+        await env.setup()
+        # a user scene with a real H.264 video
+        d = write_scene(env.paths.user_scenes_dir, "real-fire", video_bytes=tiny_video.read_bytes())
+        headers = {"X-CSRF-Token": env.csrf}
+        async with env.client.get("/api/v1/scenes/real-fire/package") as r:
+            assert r.status == 200
+            assert 'filename="real-fire.emberscene"' in r.headers["Content-Disposition"]
+            pkg = await r.read()
+        for _ in range(50):  # the handler removes its temporary file after the last byte
+            if not any(env.paths.upload_dir.iterdir()):
+                break
+            await asyncio.sleep(0.02)
+        assert not any(env.paths.upload_dir.iterdir())
+        st, _ = await env.req("DELETE", "/scenes/real-fire")
+        assert st == 200 and not d.exists()
+
+        async def send(data: bytes, query: str = "", name: str = "real-fire.emberscene") -> tuple[int, Any]:
+            form = FormData()
+            form.add_field("package", data, filename=name, content_type="application/zip")
+            async with env.client.post(f"/api/v1/packages{query}", data=form, headers=headers) as r:
+                return r.status, await r.json()
+
+        st, data = await send(pkg)
+        assert st == 200 and data["scene_id"] == "real-fire" and not data["replaced"]
+        st, data = await env.req("GET", "/scenes")
+        assert "real-fire" in {s["id"] for s in data["scenes"]}
+        st, data = await send(pkg)
+        assert st == 409 and data["error"]["code"] == "exists"
+        st, data = await send(pkg, "?replace=1")
+        assert st == 200 and data["replaced"]
+        st, data = await send(b"junk", name="evil.sh")
+        assert st == 400 and data["error"]["code"] == "unsupported_file"
+
+        # valid package structure, but the "video" is not H.264
+        junk = b"not really a video"
+        manifest = {
+            "format": "emberos.scene",
+            "format_version": 1,
+            "id": "fake-video",
+            "name": "Fake",
+            "category": "fireplace",
+            "media": {"video": {"path": "video.mp4", "sha256": hashlib.sha256(junk).hexdigest()}},
+            "license": {"spdx": "CC0-1.0", "creator": "tests"},
+        }
+        p = tmp_path / "fake.emberscene"
+        with zipfile.ZipFile(p, "w") as zf:
+            zf.writestr("scene.json", json.dumps(manifest))
+            zf.writestr("video.mp4", junk)
+        st, data = await send(p.read_bytes(), name="fake.emberscene")
+        assert st == 400 and data["error"]["code"] == "unsupported_video"
+        assert not (env.paths.user_scenes_dir / "fake-video").exists()
+        assert not any(env.paths.upload_dir.iterdir())

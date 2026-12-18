@@ -16,6 +16,7 @@ import secrets
 import shutil
 import signal
 import socket
+import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
@@ -28,8 +29,9 @@ from aiohttp import BodyPartReader, web
 from .. import __version__
 from ..config import Config, load_config
 from ..paths import Paths
+from ..scenes import package
 from ..scenes.library import SceneLibrary
-from ..scenes.manifest import AUDIO_EXTS, CATEGORIES, VIDEO_EXTS, ManifestError, ensure_inside
+from ..scenes.manifest import AUDIO_EXTS, CATEGORIES, VIDEO_EXTS, ManifestError, ensure_inside, load_scene
 from ..systemd import notify
 from ..tools import import_scene
 from . import auth, scheduler
@@ -425,6 +427,113 @@ async def scene_delete(request: web.Request) -> web.Response:
     return web.json_response({"ok": True})
 
 
+# ---------------------------------------------------------------- scene packages
+
+
+def _video_playable(path: Path) -> str | None:
+    """None if the video is H.264 up to 1920x1080 (what the player is tuned for), else a reason."""
+    try:
+        out = subprocess.run(
+            [
+                *("ffprobe", "-v", "error", "-select_streams", "v:0"),
+                *("-show_entries", "stream=codec_name,width,height", "-of", "json", str(path)),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        ).stdout
+        streams = json.loads(out).get("streams") or [{}]
+        v = streams[0]
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return "the video cannot be read"
+    if v.get("codec_name") != "h264":
+        return f"video codec {v.get('codec_name')} is not supported in packages (use Add video instead)"
+    if int(v.get("width") or 0) > 1920 or int(v.get("height") or 0) > 1080:
+        return "video larger than 1920x1080 is not supported in packages (use Add video instead)"
+    return None
+
+
+async def scene_package(request: web.Request) -> web.StreamResponse:
+    s = st(request)
+    await asyncio.to_thread(s.library.refresh)
+    scene = s.library.get(request.match_info["id"])
+    if scene is None:
+        raise ApiError(404, "not_found", "no such scene")
+    s.paths.upload_dir.mkdir(parents=True, exist_ok=True)
+    need = sum(p.stat().st_size for p in scene.directory.rglob("*") if p.is_file())
+    if shutil.disk_usage(s.paths.upload_dir).free - need < s.cfg.web.min_free_mib * 2**20:
+        raise ApiError(507, "disk_full", "not enough free storage to prepare the download")
+    out = s.paths.upload_dir / f"export-{secrets.token_hex(6)}{package.PACKAGE_EXT}"
+    try:
+        await asyncio.to_thread(package.export_scene, scene, out)
+        resp = web.StreamResponse(
+            headers={
+                "Content-Type": "application/zip",
+                "Content-Disposition": f'attachment; filename="{scene.id}{package.PACKAGE_EXT}"',
+                "Content-Length": str(out.stat().st_size),
+                "Cache-Control": "no-store",
+            }
+        )
+        await resp.prepare(request)
+        with out.open("rb") as fh:
+            while chunk := await asyncio.to_thread(fh.read, UPLOAD_CHUNK):
+                await resp.write(chunk)
+        await resp.write_eof()
+        s.db.audit("scene_exported", scene.id)
+        return resp
+    finally:
+        out.unlink(missing_ok=True)
+
+
+async def package_upload(request: web.Request) -> web.Response:
+    s = st(request)
+    replace = request.query.get("replace") == "1"
+    if s.upload_lock.locked():
+        raise ApiError(409, "busy", "another upload is in progress")
+    async with s.upload_lock:
+        max_bytes = s.cfg.web.max_upload_mib * 2**20
+        min_free = s.cfg.web.min_free_mib * 2**20
+        length = request.content_length
+        if length is not None and length > max_bytes + 2**20:
+            raise ApiError(413, "too_large", "file is larger than the upload limit")
+        s.paths.upload_dir.mkdir(parents=True, exist_ok=True)
+        # the package is extracted next to the upload: room for both
+        if length is not None and shutil.disk_usage(s.paths.upload_dir).free - 2 * length < min_free:
+            raise ApiError(507, "disk_full", "not enough free storage for this package")
+        dest = s.paths.upload_dir / f"pkg-{secrets.token_hex(8)}{package.PACKAGE_EXT}"
+        try:
+            reader = await request.multipart()
+            part = await reader.next()
+            if not isinstance(part, BodyPartReader) or part.name != "package":
+                raise ApiError(400, "invalid_argument", "multipart field 'package' required")
+            if Path(part.filename or "").suffix.lower() not in (package.PACKAGE_EXT, ".zip"):
+                raise ApiError(400, "unsupported_file", "choose a .emberscene file")
+            await _save_part(part, dest, max_bytes, min_free)
+            builtin = {sc.id for sc in s.library.scenes.values() if sc.directory.parent != s.paths.user_scenes_dir}
+            try:
+                result = await asyncio.to_thread(
+                    package.import_package, dest, s.paths.user_scenes_dir, builtin, max_total=max_bytes, replace=replace
+                )
+            except package.PackageError as exc:
+                status = 409 if exc.code == "exists" else 403 if exc.code == "builtin_scene" else 400
+                raise ApiError(status, exc.code, str(exc)) from exc
+            target = s.paths.user_scenes_dir / result.scene_id
+            reason = await asyncio.to_thread(_video_playable, target / load_scene(target).video.path)
+            if reason is not None:
+                await asyncio.to_thread(shutil.rmtree, target, True)
+                raise ApiError(400, "unsupported_video", reason)
+        finally:
+            dest.unlink(missing_ok=True)
+        await asyncio.to_thread(s.library.refresh)
+        with contextlib.suppress(ApiError):
+            await call_player(request, "scenes")
+        s.db.audit("scene_imported", f"{result.scene_id}{' (replaced)' if result.replaced else ''}")
+        return web.json_response(
+            {"ok": True, "scene_id": result.scene_id, "name": result.name, "replaced": result.replaced}
+        )
+
+
 # ---------------------------------------------------------------- uploads and jobs
 
 
@@ -728,6 +837,8 @@ def create_app(state: WebState) -> web.Application:
     r.add_get("/api/v1/scenes/{id}/preview", scene_preview)
     r.add_post("/api/v1/scenes/{id}/activate", scene_activate)
     r.add_delete("/api/v1/scenes/{id}", scene_delete)
+    r.add_get("/api/v1/scenes/{id}/package", scene_package)
+    r.add_post("/api/v1/packages", package_upload)
     r.add_post("/api/v1/uploads", upload)
     r.add_get("/api/v1/jobs", jobs_list)
     r.add_post("/api/v1/jobs/{id}/cancel", job_cancel)

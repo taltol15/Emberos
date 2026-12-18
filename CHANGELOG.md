@@ -9,6 +9,10 @@ versioning: [SemVer](https://semver.org/).
 - `emberos-helper` (ADR-0010): socket-activated root helper with a fixed action list.
   The web page can now restart and shut down the device, change its name and time zone,
   and scan, join and forget Wi-Fi networks.
+- Scene packages (`.emberscene`): download any scene from its card and add it to another
+  device from the upload page. Imports are checked strictly (see
+  docs/architecture/scene-format.md) and a scene with the same ID is replaced only after
+  confirmation.
 
 ### Fixed
 - Web uploads failed to import on the device: the temporary scene directory was created with

@@ -60,11 +60,35 @@ anything not described here is rejected or ignored.
 - Every referenced file must resolve inside the scene directory (symlink escapes rejected).
 - File-type allowlist by extension; Phase 2 adds content sniffing (ffprobe in a sandbox).
 
-## Scene packages (Phase 2)
-`.emberscene` = ZIP containing exactly one top-level directory with a scene.
-Import rules: entry names validated like manifest paths; no symlinks, device
-files or absolute paths; only allowlisted extensions; total uncompressed size
-and per-file size limits; compression ratio limit (zip bomb defence); entry
-count limit; streamed extraction into a staging directory on the same
-filesystem; manifest validation + checksum verification; atomic rename into
-`/var/lib/emberos/scenes/`. Executable content is never accepted.
+## Scene packages (`.emberscene`, Phase 3)
+Implemented in `src/emberos/scenes/package.py`; tests in `tests/security/test_scene_package.py`.
+
+A package is a ZIP archive (stored, not compressed: the media is already compressed) with the
+files at the archive root:
+
+```
+scene.json      the manifest; video and audio entries carry sha256
+video.mp4       every file the manifest references, under the same relative path
+audio.flac      (optional)
+preview.jpg     (optional)
+LICENSE.txt     (optional, the only file the manifest does not reference)
+```
+
+Export (`GET /api/v1/scenes/{id}/package`) writes the manifest with `sha256` added for the
+video and audio, so a package can always be verified.
+
+Import rules (all enforced before anything reaches the scene library):
+- at most 16 entries; names are relative POSIX paths of safe characters, no `..`, no
+  absolute paths, no backslashes, no duplicates, no encrypted entries;
+- regular files only (symlinks, devices and directories in the archive are refused);
+- file extensions from the scene allowlist, plus `scene.json` and `LICENSE.txt`;
+- total uncompressed size within the upload limit, manifest ≤ 64 KiB, compression ratio
+  ≤ 50 (zip bomb defence), and each entry is cut off at its declared size while extracting;
+- extraction into a staging directory inside the scene library (same filesystem), then
+  manifest validation, mandatory `sha256` for video and audio with verification, and no
+  file the manifest does not reference;
+- a package cannot use the ID of a built-in scene; an existing user scene is replaced only on
+  request (`?replace=1`), by an atomic rename;
+- the web service then probes the video with `ffprobe` and refuses anything that is not
+  H.264 up to 1920×1080, so a package cannot carry a stream the player would decode in
+  software. Nothing in a package is ever executed.

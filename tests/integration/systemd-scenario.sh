@@ -40,6 +40,17 @@ D=/var/lib/emberos/scenes/sandbox-fire
 [ -g $D ]                                   # setgid inherited from the library
 [ "$(stat -c %a $D/video.mp4)" = 660 ]      # player (group emberos) can read
 runuser -u emberos -- test -r $D/video.mp4
+# scene package round trip inside the sandbox
+curl -sf -b $J -o /root/pkg.emberscene $B/scenes/sandbox-fire/package
+curl -sf -b $J -H "X-CSRF-Token: $CSRF" -X DELETE $B/scenes/sandbox-fire >/dev/null
+[ ! -e $D ]
+curl -sf -b $J -H "X-CSRF-Token: $CSRF" -F 'package=@/root/pkg.emberscene' $B/packages >/dev/null
+[ "$(curl -s -o /dev/null -w '%{http_code}' -b $J -H "X-CSRF-Token: $CSRF" \
+  -F 'package=@/root/pkg.emberscene' $B/packages)" = 409 ]
+curl -sf -b $J -H "X-CSRF-Token: $CSRF" -F 'package=@/root/pkg.emberscene' "$B/packages?replace=1" >/dev/null
+[ -g $D ] && [ "$(stat -c %a $D/video.mp4)" = 660 ]
+runuser -u emberos -- test -r $D/video.mp4
+[ -z "$(ls -A /var/lib/emberos-web/uploads)" ]
 curl -sf -b $J -H "X-CSRF-Token: $CSRF" -X DELETE $B/scenes/sandbox-fire >/dev/null
 [ ! -e $D ]
 # privileged helper through the web API (socket activation, peer check, validation)

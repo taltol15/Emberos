@@ -25,6 +25,8 @@ get `421`.
 | GET | `/scenes/{id}/preview` | yes | preview image |
 | POST | `/scenes/{id}/activate` | yes | play this scene |
 | DELETE | `/scenes/{id}` | yes | delete a user scene (built-in scenes: 403) |
+| GET | `/scenes/{id}/package` | yes | download the scene as a `.emberscene` file |
+| POST | `/packages` | yes | multipart: `package` (`.emberscene`); `?replace=1` replaces a user scene with the same ID. Errors: `exists` 409, `builtin_scene` 403, `bad_package`, `unsupported_video`, `unsupported_file` 400 |
 | POST | `/uploads` | yes | multipart: `meta` (JSON), `video`, optional `audio`; returns `202` and an import job |
 | GET | `/jobs` | yes | import jobs with stage and progress |
 | POST | `/jobs/{id}/cancel` | yes | cancel a queued or running import |

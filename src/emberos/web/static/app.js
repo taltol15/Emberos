@@ -331,6 +331,12 @@ function homeView() {
           h("img", { class: "thumb", src: `/api/v1/scenes/${encodeURIComponent(sc.id)}/preview`, alt: "", loading: "lazy" }))
         : h("button", { class: "thumb", "aria-label": `${t("scene_play")} ${sceneName(sc)}`, onclick: playIt });
       const actions = h("div", { class: "actions" }, h("button", { text: t("scene_play"), onclick: playIt }));
+      if (sc.category !== "test") {
+        actions.append(h("a", {
+          class: "btn", href: `/api/v1/scenes/${encodeURIComponent(sc.id)}/package`,
+          download: `${sc.id}.emberscene`, title: t("scene_export_hint"), text: t("scene_export"),
+        }));
+      }
       if (sc.user) {
         actions.append(h("button", {
           class: "danger", text: t("scene_delete"),
@@ -499,7 +505,67 @@ function uploadView() {
     h("h1", { text: t("upload_title") }),
     h("p", { class: "muted", text: t("upload_intro") }),
     h("section", { class: "card" }, form),
-    jobs.box);
+    jobs.box,
+    packageCard());
+}
+
+function packageCard() {
+  const err = h("div", { class: "error", role: "alert" });
+  const file = h("input", { type: "file", accept: ".emberscene,.zip", required: true, id: "package" });
+  const bar = h("div", { class: "bar", hidden: true }, h("i"));
+  const progress = h("div", { class: "muted" });
+  const submit = h("button", { class: "primary", type: "submit", text: t("package_submit") });
+
+  function send(replace) {
+    const fd = new FormData();
+    fd.append("package", file.files[0]);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `/api/v1/packages${replace ? "?replace=1" : ""}`);
+    xhr.setRequestHeader("X-CSRF-Token", S.csrf || "");
+    bar.hidden = false;
+    submit.disabled = true;
+    xhr.upload.onprogress = (ev) => {
+      if (!ev.lengthComputable) return;
+      const pct = Math.round((ev.loaded / ev.total) * 100);
+      bar.firstChild.style.width = `${pct}%`;
+      progress.textContent = pct < 100 ? t("upload_sending", { pct }) : t("package_checking");
+    };
+    xhr.onload = () => {
+      submit.disabled = false;
+      bar.hidden = true;
+      progress.textContent = "";
+      let data = null;
+      try { data = JSON.parse(xhr.responseText); } catch { data = null; }
+      if (xhr.status === 200 && data) {
+        toast(t("package_done", { name: data.name }));
+        form.reset();
+        return;
+      }
+      const er = (data && data.error) || {};
+      if (xhr.status === 409 && er.code === "exists" && !replace) {
+        if (confirm(t("package_replace_confirm"))) send(true);
+        return;
+      }
+      err.textContent = errText(new ApiError(xhr.status, er.code || "generic", er.message, er));
+    };
+    xhr.onerror = () => { submit.disabled = false; bar.hidden = true; err.textContent = t("err_network"); };
+    xhr.send(fd);
+  }
+
+  const form = h("form", {
+    onsubmit: (e) => {
+      e.preventDefault();
+      err.textContent = "";
+      if (file.files[0]) send(false);
+    },
+  },
+    h("label", { for: "package", text: t("package_file") }), file,
+    err, bar, progress,
+    h("div", { class: "row" }, submit));
+  return h("section", { class: "card" },
+    h("h2", { text: t("package_title") }),
+    h("p", { class: "muted", text: t("package_intro") }),
+    form);
 }
 
 // ------------------------------------------------------------------ schedule
