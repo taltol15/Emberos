@@ -68,3 +68,50 @@ def test_cec_device_mapping(tmp_path: Path) -> None:
     assert cec_device_for(conn("HDMI-A-1"), tmp_path) == tmp_path / "cec0"
     assert cec_device_for(conn("HDMI-A-2"), tmp_path) == tmp_path / "cec1"
     assert cec_device_for(None, tmp_path) == tmp_path / "cec0"
+
+
+def _fake_cec_ctl(tmp_path: Path, monkeypatch: object, phys: str, tx: str) -> None:
+    """A cec-ctl stand-in that prints the given physical address and transmit status."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir(parents=True)
+    script = bindir / "cec-ctl"
+    script.write_text(
+        "#!/bin/sh\n"
+        'case "$*" in\n'
+        f'  *--playback*) echo "Physical Address           : {phys}" ;;\n'
+        f'  *) printf "Transmit from Playback Device 1 to TV (4 to 0):\\nSTANDBY (0x36)\\n\\t{tx}\\n" ;;\n'
+        "esac\n"
+    )
+    script.chmod(0o755)
+    import os
+
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")  # type: ignore[attr-defined]
+
+
+async def test_cec_reports_delivery_honestly(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from emberos.display import cec
+
+    cap = cec.CecCapability(True, "/dev/cec0", "")
+    _fake_cec_ctl(tmp_path / "a", monkeypatch, "1.0.0.0", "Sequence: 1 Tx Timestamp: 1.0s\\n\\tTx, OK")
+    ok, _, reason = await cec.set_power(cap, on=False)
+    assert ok and reason is None
+
+
+async def test_cec_nack_is_not_success(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from emberos.display import cec
+
+    cap = cec.CecCapability(True, "/dev/cec0", "")
+    _fake_cec_ctl(tmp_path / "b", monkeypatch, "1.0.0.0", "Tx, Not Acknowledged (4), Max Retries")
+    ok, _, reason = await cec.set_power(cap, on=False)
+    assert not ok and reason == "no_ack"
+
+
+async def test_cec_monitor_without_address(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from emberos.display import cec
+
+    cap = cec.CecCapability(True, "/dev/cec0", "")
+    _fake_cec_ctl(tmp_path / "c", monkeypatch, "f.f.f.f", "Tx, OK")
+    ok, _, reason = await cec.set_power(cap, on=True)
+    assert not ok and reason == "no_cec_display"
+    ok, _, reason = await cec.set_power(cec.CecCapability(False, None, "no device"), on=True)
+    assert not ok and reason == "unsupported"

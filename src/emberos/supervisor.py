@@ -512,10 +512,16 @@ class Supervisor:
         if power not in ("on", "standby"):
             raise CommandError("invalid_argument", "power must be 'on' or 'standby'")
         cap = cec.capability(self.output)
-        ok, message = await cec.set_power(cap, power == "on")
-        self.last_power_request = {"t": round(time.time(), 1), "power": power, "sent": ok, "message": message}
-        self._event("display", f"CEC {power}: {'sent' if ok else 'failed'}")
-        return {"supported": cap.available, "sent": ok, "message": message}
+        ok, message, reason = await cec.set_power(cap, power == "on")
+        self.last_power_request = {
+            "t": round(time.time(), 1),
+            "power": power,
+            "sent": ok,
+            "reason": reason,
+            "message": message,
+        }
+        self._event("display", f"CEC {power}: {'acknowledged' if ok else reason}")
+        return {"supported": cap.available, "sent": ok, "reason": reason, "message": message}
 
     async def cmd_system(self) -> dict[str, Any]:
         from . import diagnostics  # local import: diagnostics imports the control client

@@ -5,7 +5,13 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
-### Added (Phase 2, not yet verified on hardware)
+### Fixed
+- TV power: a command the display did not acknowledge was reported as sent (cec-ctl exits 0
+  on NACK). Delivery is now read from the transmit status; displays without a CEC address
+  (most computer monitors) are reported as such, with a translated explanation.
+
+### Added (Phase 2, partly verified on one Pi 4)
+- The main page shows a running import with its progress.
 - `emberos-web.service`: local management page and JSON API (aiohttp from Debian, ADR-0009),
   English and Hebrew with RTL, no external assets, strict CSP.
 - First setup with a 6-digit code shown on the TV (player on-screen caption); scrypt password,

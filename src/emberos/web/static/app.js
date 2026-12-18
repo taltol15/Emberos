@@ -231,6 +231,7 @@ function homeView() {
   const fitSeg = h("div", { class: "seg", role: "group", "aria-label": t("fit") });
   const tvRow = h("div", { class: "row" });
   const notice = h("div", { class: "note", hidden: true });
+  const jobsNote = h("a", { class: "note", href: "#/upload", hidden: true });
   const grid = h("div", { class: "grid" });
   const invalid = h("div");
 
@@ -254,7 +255,7 @@ function homeView() {
   vol.addEventListener("change", () => { setTimeout(() => { dragging = false; }, 800); });
 
   const now = h("section", { class: "card now" }, art, h("div", { class: "body" },
-    title, sub, notice,
+    title, sub, notice, jobsNote,
     h("div", { class: "controls" }, playBtn, stopBtn, muteBtn, h("div", { class: "grow" })),
     h("div", { class: "volume" }, h("span", { class: "muted", text: t("volume") }), vol, volOut),
     h("div", { class: "row", style: null }, h("span", { class: "muted", text: t("fit") }), fitSeg),
@@ -270,6 +271,14 @@ function homeView() {
     sub.replaceChildren(h("span", { class: `state-dot ${avail ? st.state : "unavailable"}` }), stateLabel(st));
     if (sc && sc.preview) { const src = `/api/v1/scenes/${encodeURIComponent(sc.id)}/preview`; if (art.getAttribute("src") !== src) art.src = src; }
     else art.removeAttribute("src");
+    const jobs = (S.status && S.status.jobs) || [];
+    jobsNote.hidden = !jobs.length;
+    if (jobs.length) {
+      const j = jobs[0];
+      jobsNote.textContent = j.state === "running"
+        ? t("home_converting", { name: j.name, pct: Math.round(j.progress * 100), stage: t(`stage_${j.stage}`) })
+        : t("home_queued", { name: j.name });
+    }
     notice.hidden = !(avail && st.fallback_active);
     notice.textContent = t("fallback_active");
     const playing = avail && st.state === "playing";
@@ -299,7 +308,12 @@ function homeView() {
   async function tvPower(p) {
     try {
       const r = await api("POST", `/display/${p}`);
-      toast(r.sent ? t("tv_sent") : `${t("tv_failed")}: ${r.message || ""}`, !r.sent);
+      if (r.sent) toast(t("tv_sent"));
+      else {
+        const key = `tv_reason_${r.reason}`;
+        const txt = t(key);
+        toast(txt === key ? `${t("tv_failed")}: ${r.message || ""}` : txt, true);
+      }
     } catch (e) { toast(errText(e), true); }
   }
 

@@ -72,13 +72,37 @@ async def _cec(device: str, *args: str) -> tuple[bool, str]:
     return proc.returncode == 0, text[-300:]
 
 
-async def set_power(cap: CecCapability, on: bool) -> tuple[bool, str]:
-    """Ask the TV (logical address 0) to wake up or go to standby."""
+def tx_failure(output: str) -> str | None:
+    """Reason code when cec-ctl's output shows the message was not delivered.
+
+    cec-ctl exits 0 even when the display does not acknowledge a message, so the
+    transmit status in its output decides.
+    """
+    low = output.lower()
+    if "not acknowledged" in low or "tx, nack" in low or "max retries" in low:
+        return "no_ack"
+    if "tx, error" in low or "arbitration lost" in low or "timeout" in low:
+        return "tx_error"
+    return None
+
+
+async def set_power(cap: CecCapability, on: bool) -> tuple[bool, str, str | None]:
+    """Ask the TV (logical address 0) to wake up or go to standby.
+
+    Returns (delivered, detail, reason code when not delivered). "Delivered" means
+    the display acknowledged the message, not that it changed state.
+    """
     if not cap.available or cap.device is None:
-        return False, cap.reason
+        return False, cap.reason, "unsupported"
     ok, msg = await _cec(cap.device, "--playback", "--osd-name", "EmberOS")
     if not ok:
-        return False, f"CEC setup failed: {msg}"
-    if on:
-        return await _cec(cap.device, "--to", "0", "--image-view-on")
-    return await _cec(cap.device, "--to", "0", "--standby")
+        return False, f"CEC setup failed: {msg}", "setup_failed"
+    if "f.f.f.f" in msg.lower():
+        # no CEC physical address in the display's EDID: typical for computer monitors
+        return False, "the display reports no HDMI-CEC address", "no_cec_display"
+    args = ("--to", "0", "--image-view-on") if on else ("--to", "0", "--standby")
+    ok, msg = await _cec(cap.device, *args)
+    if not ok:
+        return False, msg, "tx_error"
+    reason = tx_failure(msg)
+    return reason is None, msg, reason
