@@ -1,0 +1,14 @@
+# EmberOS privileged helper socket (ADR-0010). Only root and the web service
+# (group emberos-web) can connect; the helper also checks the peer's uid.
+[Unit]
+Description=EmberOS privileged helper socket
+
+[Socket]
+ListenStream=/run/emberos-helper.sock
+SocketUser=root
+SocketGroup=emberos-web
+SocketMode=0660
+Accept=no
+
+[Install]
+WantedBy=sockets.target

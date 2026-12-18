@@ -71,6 +71,10 @@ class Paths:
         return self._p("run/emberos-web")
 
     @property
+    def helper_socket(self) -> Path:
+        return self._p("run/emberos-helper.sock")
+
+    @property
     def runtime_dir(self) -> Path:
         return self._p("run/emberos")
 

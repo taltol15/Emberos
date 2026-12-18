@@ -64,7 +64,8 @@ class WebState:
     player: PlayerClient
     library: SceneLibrary
     jobs: ImportManager
-    allowed_hosts: set[str]
+    extra_hosts: set[str]
+    helper: PlayerClient | None = None
     limiter: auth.RateLimiter = field(default_factory=auth.RateLimiter)
     pairing: auth.PairingCode | None = None
     upload_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -620,6 +621,79 @@ async def system(request: web.Request) -> web.Response:
     )
 
 
+# ---------------------------------------------------------------- device (privileged helper)
+
+
+async def call_helper(request: web.Request, cmd: str, args: dict[str, Any] | None = None) -> Any:
+    helper = st(request).helper
+    if helper is None:
+        raise ApiError(503, "helper_unavailable", "device settings are not available")
+    try:
+        return await helper.call(cmd, args)
+    except PlayerUnavailable as exc:
+        raise ApiError(503, "helper_unavailable", "device settings are not available") from exc
+    except PlayerCommandError as exc:
+        status = 400 if exc.code == "invalid_argument" else 409 if exc.code == "busy" else 502
+        raise ApiError(status, exc.code, exc.message) from exc
+
+
+async def device_get(request: web.Request) -> web.Response:
+    try:
+        info = await call_helper(request, "info")
+        wifi = await call_helper(request, "wifi_status")
+        available = True
+    except ApiError:
+        info, wifi, available = {"hostname": socket.gethostname(), "timezone": None}, None, False
+    return web.json_response({"available": available, **info, "wifi": wifi})
+
+
+async def device_timezones(request: web.Request) -> web.Response:
+    zones = await call_helper(request, "timezones")
+    return web.json_response({"timezones": zones}, headers={"Cache-Control": "private, max-age=3600"})
+
+
+async def device_power(request: web.Request) -> web.Response:
+    action = request.match_info["action"]
+    if action not in ("reboot", "poweroff"):
+        raise ApiError(404, "not_found", "unknown action")
+    st(request).db.audit(action, client_key(request))
+    result = await call_helper(request, action)
+    return web.json_response({"ok": True, **result})
+
+
+async def device_set(request: web.Request) -> web.Response:
+    what = request.match_info["what"]
+    data = await json_body(request)
+    s = st(request)
+    if what == "hostname":
+        result = await call_helper(request, "set_hostname", {"hostname": data.get("hostname")})
+        s.db.audit("hostname", f"{result.get('previous')} -> {result.get('hostname')}")
+    elif what == "timezone":
+        result = await call_helper(request, "set_timezone", {"timezone": data.get("timezone")})
+        s.db.audit("timezone", str(result.get("timezone")))
+    else:
+        raise ApiError(404, "not_found", "unknown setting")
+    return web.json_response({"ok": True, **result})
+
+
+async def wifi_scan(request: web.Request) -> web.Response:
+    return web.json_response({"networks": await call_helper(request, "wifi_scan")})
+
+
+async def wifi_connect(request: web.Request) -> web.Response:
+    data = await json_body(request)
+    result = await call_helper(request, "wifi_connect", {"ssid": data.get("ssid"), "password": data.get("password")})
+    st(request).db.audit("wifi_connect", f"{data.get('ssid')!s:.32} ok={result.get('connected')}")
+    return web.json_response(result)
+
+
+async def wifi_forget(request: web.Request) -> web.Response:
+    data = await json_body(request)
+    result = await call_helper(request, "wifi_forget", {"ssid": data.get("ssid")})
+    st(request).db.audit("wifi_forget", f"{data.get('ssid')!s:.32}")
+    return web.json_response(result)
+
+
 # ---------------------------------------------------------------- static UI
 
 
@@ -631,8 +705,9 @@ async def index(request: web.Request) -> web.StreamResponse:
 
 
 def create_app(state: WebState) -> web.Application:
+    hosts = lambda: default_hosts() | state.extra_hosts  # noqa: E731 - hostname can change at runtime
     app = web.Application(
-        middlewares=[make_middleware(DB, state.allowed_hosts, state.cfg.web.session_days), api_errors],
+        middlewares=[make_middleware(DB, hosts, state.cfg.web.session_days), api_errors],
         client_max_size=MAX_JSON,
     )
     app[STATE] = state
@@ -659,6 +734,13 @@ def create_app(state: WebState) -> web.Application:
     r.add_get("/api/v1/schedule", schedule_get)
     r.add_put("/api/v1/schedule", schedule_put)
     r.add_get("/api/v1/system", system)
+    r.add_get("/api/v1/device", device_get)
+    r.add_get("/api/v1/device/timezones", device_timezones)
+    r.add_post("/api/v1/device/{action}", device_power)
+    r.add_put("/api/v1/device/{what}", device_set)
+    r.add_get("/api/v1/wifi/scan", wifi_scan)
+    r.add_post("/api/v1/wifi/connect", wifi_connect)
+    r.add_post("/api/v1/wifi/forget", wifi_forget)
     return app
 
 
@@ -673,7 +755,8 @@ def build_state(cfg: Config, paths: Paths) -> WebState:
         player=player,
         library=SceneLibrary(paths.builtin_scenes_dir, paths.user_scenes_dir),
         jobs=ImportManager(paths.user_scenes_dir, player.call),
-        allowed_hosts=default_hosts() | set(cfg.web.extra_hosts),
+        extra_hosts=set(cfg.web.extra_hosts),
+        helper=PlayerClient(paths.helper_socket, timeout=60.0),
     )
     reset_flag = paths.web_state_dir / "reset-admin"
     if reset_flag.exists():

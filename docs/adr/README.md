@@ -11,5 +11,6 @@
 | [0007](0007-media-distribution.md) | Media distribution outside git | Accepted |
 | [0008](0008-filesystem-protection.md) | Writable root with minimal writes in V1; overlayfs evaluated | Proposed |
 | [0009](0009-web-stack.md) | aiohttp from Debian and a framework-free web UI | Accepted |
+| [0010](0010-privileged-helper.md) | Socket-activated root helper with a fixed action list | Accepted |
 
 Template: Context - Decision - Consequences - Validation required.

@@ -38,6 +38,10 @@ id emberos-web | grep -Eq '(video|render|audio)' && fail "emberos-web must not g
 [ "$(stat -c '%a %U %G' /var/lib/emberos/scenes)" = "2770 emberos emberos" ] || fail "scene library mode"
 [ -x /usr/local/bin/emberos-webctl ] || fail "emberos-webctl missing"
 systemd-analyze verify /etc/systemd/system/emberos-web.service || fail "web unit file invalid"
+systemd-analyze verify /etc/systemd/system/emberos-helper.socket /etc/systemd/system/emberos-helper.service \
+  || fail "helper units invalid"
+[ -L /etc/systemd/system/sockets.target.wants/emberos-helper.socket ] || fail "helper socket not enabled"
+grep -q '^SocketGroup=emberos-web' /etc/systemd/system/emberos-helper.socket || fail "helper socket group"
 grep -q '^IPAddressDeny=any' /etc/systemd/system/emberos-web.service || fail "web unit must deny non-local IPs"
 grep -q "vt.global_cursor_default=0" /boot/firmware/cmdline.txt || fail "cmdline not updated"
 [ "$(grep -o 'quiet' /boot/firmware/cmdline.txt | wc -l)" = 1 ] || fail "cmdline tokens duplicated"

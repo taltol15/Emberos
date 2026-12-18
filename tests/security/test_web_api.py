@@ -279,3 +279,51 @@ async def test_upload_imports_scene(tmp_path: Path, tiny_video: Path) -> None:
         _, data = await env.req("GET", "/scenes")
         assert j["scene_id"] in {s["id"] for s in data["scenes"]}
         assert env.h.sup.desired_scene_id == j["scene_id"]
+
+
+async def test_device_endpoints_through_helper(tmp_path: Path) -> None:
+    import socket as _socket
+
+    from emberos import helper as H
+    from tests.security.test_helper import FakeRun, make
+
+    async with web_env(tmp_path) as env:
+        await env.setup()
+        st, data = await env.req("GET", "/device")
+        assert st == 200 and data["available"] is False  # helper not running
+        st, data = await env.req("POST", "/device/reboot")
+        assert st == 503 and data["error"]["code"] == "helper_unavailable"
+
+        run = FakeRun({"device status": (0, "wlan0:wifi:connected:Home"), "wifi list": (0, "*:Home:70:WPA2")})
+        helper = make(tmp_path / "h", run)
+        path = env.paths.helper_socket
+        path.parent.mkdir(parents=True, exist_ok=True)
+        srv = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+        srv.bind(str(path))
+        srv.listen(4)
+        task = asyncio.create_task(H.serve(helper, srv, idle_exit=30))
+        try:
+            st, data = await env.req("GET", "/device")
+            assert st == 200 and data["available"] and data["wifi"]["available"]
+            st, data = await env.req("PUT", "/device/timezone", {"timezone": "Asia/Jerusalem"})
+            assert st == 200 and data["timezone"] == "Asia/Jerusalem"
+            st, data = await env.req("PUT", "/device/timezone", {"timezone": "../../etc/shadow"})
+            assert st == 400 and data["error"]["code"] == "invalid_argument"
+            st, data = await env.req("PUT", "/device/hostname", {"hostname": "Bad Name"})
+            assert st == 400
+            st, data = await env.req("GET", "/wifi/scan")
+            assert st == 200 and data["networks"][0]["ssid"] == "Home"
+            st, data = await env.req("POST", "/wifi/connect", {"ssid": "Home", "password": "secret-pass-1"})
+            assert st == 200 and data["connected"]
+            assert "secret-pass-1" not in json.dumps(env.state.db.audit_log(50))
+            st, data = await env.req("POST", "/device/reboot")
+            assert st == 200 and data["scheduled"] == "reboot"
+            st, data = await env.req("POST", "/device/poweroff")
+            assert st == 409 and data["error"]["code"] == "busy"
+            st, _ = await env.req("POST", "/device/selfdestruct")
+            assert st == 404
+            env.csrf = "wrong"
+            st, _ = await env.req("POST", "/device/reboot")
+            assert st == 403
+        finally:
+            task.cancel()

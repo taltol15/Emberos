@@ -24,8 +24,10 @@ if [ "$YES" = 0 ]; then
   read -r -p "$msg? [y/N] " r; [[ "$r" =~ ^[Yy]$ ]] || die "aborted"
 fi
 
-systemctl disable --now emberos-web.service emberos-player.service >/dev/null 2>&1 || true
-rm -f /etc/systemd/system/emberos-player.service /etc/systemd/system/emberos-web.service
+systemctl disable --now emberos-web.service emberos-player.service emberos-helper.socket >/dev/null 2>&1 || true
+systemctl stop emberos-helper.service >/dev/null 2>&1 || true
+rm -f /etc/systemd/system/emberos-player.service /etc/systemd/system/emberos-web.service \
+  /etc/systemd/system/emberos-helper.socket /etc/systemd/system/emberos-helper.service
 rm -f /etc/avahi/services/emberos-web.service
 systemctl daemon-reload 2>/dev/null || true
 

@@ -5,6 +5,11 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added (Phase 3, not yet verified on hardware)
+- `emberos-helper` (ADR-0010): socket-activated root helper with a fixed action list.
+  The web page can now restart and shut down the device, change its name and time zone,
+  and scan, join and forget Wi-Fi networks.
+
 ### Fixed
 - Web uploads failed to import on the device: the temporary scene directory was created with
   the setgid bit, which `RestrictSUIDSGID=yes` in `emberos-web.service` refuses (EPERM). The

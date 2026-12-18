@@ -676,11 +676,113 @@ function systemView() {
     onclick: async () => { try { await api("POST", "/auth/logout"); } catch { /* ignore */ } S.authenticated = false; S.csrf = null; route(); },
   });
   root.append(
+    h("h2", { text: t("device") }), deviceSection(),
+    h("h2", { text: "Wi-Fi" }), wifiSection(),
     h("h2", { text: t("security") }), h("section", { class: "card" }, form, h("p", { class: "note", text: t("http_note") })),
     h("h2", { text: t("language") }), h("section", { class: "card" }, langSwitch()),
     h("section", { class: "card row" }, restart, logout),
     h("h2", { text: t("activity") }), h("section", { class: "card" }, log));
   return root;
+}
+
+// ------------------------------------------------------------------ device and Wi-Fi
+
+function deviceSection() {
+  const box = h("section", { class: "card" }, h("p", { class: "muted", text: t("loading") }));
+  (async () => {
+    let dev;
+    try { dev = await api("GET", "/device"); } catch (e) { box.replaceChildren(h("p", { class: "error", text: errText(e) })); return; }
+    if (!dev.available) { box.replaceChildren(h("p", { class: "muted", text: t("device_unavailable") })); return; }
+    const name = h("input", { type: "text", value: dev.hostname, maxlength: "63", autocapitalize: "none", spellcheck: "false", dir: "ltr" });
+    const tz = h("select", { dir: "ltr" }, h("option", { value: dev.timezone, text: dev.timezone }));
+    api("GET", "/device/timezones").then((r) => {
+      const zones = r.timezones.includes(dev.timezone) ? r.timezones : [dev.timezone, ...r.timezones];
+      tz.replaceChildren(...zones.map((z) => h("option", { value: z, text: z })));
+      tz.value = dev.timezone;
+    }).catch(() => {});
+    const save = (what, body, okKey) => async () => {
+      try { await api("PUT", `/device/${what}`, body()); toast(t(okKey)); } catch (e) { toast(errText(e), true); }
+    };
+    const power = (action) => async () => {
+      if (!confirm(t(`confirm_${action}`))) return;
+      try { await api("POST", `/device/${action}`); toast(t(`${action}_started`)); } catch (e) { toast(errText(e), true); }
+    };
+    box.replaceChildren(
+      h("label", { text: t("device_name") }),
+      h("div", { class: "row" }, name, h("button", { text: t("save"), onclick: save("hostname", () => ({ hostname: name.value.trim().toLowerCase() }), "hostname_saved") })),
+      h("div", { class: "hint", text: t("device_name_hint") }),
+      h("label", { text: t("timezone") }),
+      h("div", { class: "row" }, tz, h("button", { text: t("save"), onclick: save("timezone", () => ({ timezone: tz.value }), "saved") })),
+      h("div", { class: "row" },
+        h("button", { text: t("reboot"), onclick: power("reboot") }),
+        h("button", { class: "danger", text: t("poweroff"), onclick: power("poweroff") })),
+    );
+  })();
+  return box;
+}
+
+function wifiSection() {
+  const box = h("section", { class: "card" });
+  const list = h("div", { class: "wifi-list" });
+  const status = h("div", { class: "muted" });
+  const scanBtn = h("button", { text: t("wifi_scan") });
+
+  async function loadStatus() {
+    try {
+      const dev = await api("GET", "/device");
+      const w = dev.wifi;
+      if (!dev.available || !w || !w.available) { status.textContent = t("wifi_unavailable"); scanBtn.hidden = true; return false; }
+      const lines = w.devices.map((d) => `${d.type === "wifi" ? "Wi-Fi" : t("ethernet")}: ${d.connection || t("not_connected")}`);
+      status.textContent = lines.join(" · ") + (w.hotspot ? ` · ${t("hotspot_on")}` : "");
+      return true;
+    } catch (e) { status.textContent = errText(e); return false; }
+  }
+
+  function connectForm(net) {
+    const pw = h("input", { type: "password", autocomplete: "off", minlength: "8", maxlength: "64", placeholder: t("wifi_password") });
+    const err = h("div", { class: "error" });
+    const btn = h("button", { class: "primary", type: "submit", text: t("wifi_connect") });
+    return h("form", {
+      class: "wifi-connect",
+      onsubmit: async (e) => {
+        e.preventDefault();
+        btn.disabled = true; err.textContent = t("wifi_connecting");
+        try {
+          const r = await api("POST", "/wifi/connect", { ssid: net.ssid, password: net.secure ? pw.value : "" });
+          err.textContent = r.connected ? "" : `${t("wifi_failed")} ${r.message || ""}`;
+          if (r.connected) { toast(t("wifi_connected")); loadStatus(); scan(); }
+        } catch (ex) { err.textContent = errText(ex); } finally { btn.disabled = false; }
+      },
+    }, net.secure ? pw : null, btn, err);
+  }
+
+  async function scan() {
+    scanBtn.disabled = true;
+    list.replaceChildren(h("p", { class: "muted", text: t("wifi_scanning") }));
+    try {
+      const r = await api("GET", "/wifi/scan");
+      list.replaceChildren(...r.networks.map((n) => {
+        const slot = h("div");
+        const row = h("div", { class: "row spread wifi-net" },
+          h("span", { dir: "auto", text: `${n.ssid}${n.in_use ? " ✓" : ""}` }),
+          h("span", { class: "muted", text: `${n.signal}%${n.secure ? " 🔒" : ""}` }));
+        row.addEventListener("click", () => { slot.replaceChildren(n.in_use ? h("button", {
+          text: t("wifi_forget"),
+          onclick: async () => {
+            if (!confirm(t("wifi_forget_confirm", { ssid: n.ssid }))) return;
+            try { await api("POST", "/wifi/forget", { ssid: n.ssid }); toast(t("saved")); } catch (e) { toast(errText(e), true); }
+          },
+        }) : connectForm(n)); });
+        return h("div", {}, row, slot);
+      }));
+      if (!r.networks.length) list.replaceChildren(h("p", { class: "muted", text: t("wifi_none") }));
+    } catch (e) { list.replaceChildren(h("p", { class: "error", text: errText(e) })); } finally { scanBtn.disabled = false; }
+  }
+
+  scanBtn.addEventListener("click", scan);
+  box.append(status, h("p", { class: "note", text: t("wifi_note") }), h("div", { class: "row" }, scanBtn), list);
+  loadStatus();
+  return box;
 }
 
 // ------------------------------------------------------------------ router

@@ -1,0 +1,38 @@
+# EmberOS privileged helper (ADR-0010): reboot/shutdown, hostname, time zone,
+# Wi-Fi. A fixed action allowlist with validated arguments; no shell.
+[Unit]
+Description=EmberOS privileged helper
+Requires=emberos-helper.socket
+After=emberos-helper.socket
+
+[Service]
+Type=simple
+Environment=PYTHONPATH=/opt/emberos/current/lib
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -m emberos.helper
+TimeoutStopSec=10
+UMask=0077
+
+# Root, but confined: it only talks to systemd, hostnamed, timedated and
+# NetworkManager over D-Bus and writes /etc/hosts and NetworkManager keyfiles.
+NoNewPrivileges=yes
+ProtectSystem=true
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+IPAddressDeny=any
+MemoryMax=128M
+TasksMax=32

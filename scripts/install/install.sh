@@ -92,7 +92,9 @@ EmberOS $EMBEROS_VERSION will:
   * create system users 'emberos' (player) and 'emberos-web' (management page), no login, no password
   * install the application to $PREFIX/releases/$EMBEROS_VERSION
   * install built-in scenes to $PREFIX/scenes
-  * install and enable emberos-player.service and emberos-web.service
+  * install and enable emberos-player.service, emberos-web.service and the
+    emberos-helper socket (root helper with a fixed list of actions: restart,
+    shut down, device name, time zone, Wi-Fi)
     (management page on port 80 of the local network; first-time setup needs
     the code shown on the TV, there is no default password)
   * keep existing /etc/emberos and /var/lib/emberos
@@ -145,7 +147,7 @@ trap 'rm -rf "$STAGE"' EXIT
 install -d -m 0755 "$STAGE/lib" "$STAGE/share"
 cp -r "$SRC_DIR/src/emberos" "$STAGE/lib/"
 find "$STAGE/lib" -name '__pycache__' -prune -exec rm -rf {} +
-cp "$SRC_DIR/os/systemd/emberos-player.service" "$SRC_DIR/os/systemd/emberos-web.service" "$STAGE/share/"
+cp "$SRC_DIR"/os/systemd/emberos-*.service "$SRC_DIR"/os/systemd/emberos-*.socket "$STAGE/share/"
 cp "$SRC_DIR/os/avahi/emberos-web.service" "$STAGE/share/avahi-emberos-web.service"
 cp "$SRC_DIR/os/provisioning/emberos.toml.example" "$STAGE/share/"
 cp "$SRC_DIR/os/filesystem/journald-emberos.conf" "$STAGE/share/"
@@ -245,14 +247,18 @@ fi
 # ---------------------------------------------------------------- service
 install -m 0644 "$SRC_DIR/os/systemd/emberos-player.service" /etc/systemd/system/emberos-player.service
 install -m 0644 "$SRC_DIR/os/systemd/emberos-web.service" /etc/systemd/system/emberos-web.service
+install -m 0644 "$SRC_DIR/os/systemd/emberos-helper.socket" /etc/systemd/system/emberos-helper.socket
+install -m 0644 "$SRC_DIR/os/systemd/emberos-helper.service" /etc/systemd/system/emberos-helper.service
 if [ -d /etc/avahi/services ]; then
   install -m 0644 "$SRC_DIR/os/avahi/emberos-web.service" /etc/avahi/services/emberos-web.service
 fi
 if [ "$IMAGE_BUILD" = 0 ]; then systemctl daemon-reload; fi
-systemctl enable emberos-player.service emberos-web.service >/dev/null 2>&1
+systemctl enable emberos-player.service emberos-web.service emberos-helper.socket >/dev/null 2>&1
 if [ "$DO_START" = 1 ]; then
   systemctl restart emberos-player.service
   sleep 4
+  systemctl restart emberos-helper.socket
+  systemctl stop emberos-helper.service 2>/dev/null || true   # picks up new code on next use
   systemctl restart emberos-web.service
   sleep 2
   systemctl --no-pager --lines=0 status emberos-player.service emberos-web.service || true

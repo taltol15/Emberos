@@ -73,10 +73,10 @@ def error(status: int, code: str, message: str = "", **extra: Any) -> web.Respon
     return web.json_response({"error": {"code": code, "message": message, **extra}}, status=status)
 
 
-def make_middleware(app_key_db: Any, allowed_hosts: set[str], session_days: int) -> Any:
+def make_middleware(app_key_db: Any, allowed_hosts: Callable[[], set[str]], session_days: int) -> Any:
     @web.middleware
     async def security(request: web.Request, handler: Handler) -> web.StreamResponse:
-        if not host_allowed(request.headers.get("Host"), allowed_hosts):
+        if not host_allowed(request.headers.get("Host"), allowed_hosts()):
             return web.Response(status=421, text="Unknown host name. Use the device address.")
         path = request.path
         is_api = path.startswith("/api/")

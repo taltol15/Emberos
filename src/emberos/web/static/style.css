@@ -154,3 +154,9 @@ input.code { font-size: 1.6rem; letter-spacing: .4em; text-align: center; direct
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 
+
+/* Wi-Fi list */
+.wifi-net { padding: 10px 2px; border-bottom: 1px solid var(--line, #2c231e); cursor: pointer; }
+.wifi-connect { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 0 12px; }
+.wifi-connect input { flex: 1 1 180px; }
+.row > input, .row > select { flex: 1 1 160px; min-width: 0; }

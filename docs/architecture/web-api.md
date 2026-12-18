@@ -30,6 +30,12 @@ get `421`.
 | POST | `/jobs/{id}/cancel` | yes | cancel a queued or running import |
 | GET/PUT | `/schedule` | yes | `{enabled, rules[]}`; see `src/emberos/web/scheduler.py` for rule semantics |
 | GET | `/system` | yes | version, address, temperature, throttling, memory, storage, recent activity |
+| GET | `/device` | yes | hostname, time zone, network devices (through emberos-helper); `available: false` without the helper |
+| GET | `/device/timezones` | yes | list of time zones |
+| POST | `/device/{reboot,poweroff}` | yes | scheduled 3 s later; at most one per minute (`409 busy`) |
+| PUT | `/device/hostname` `/device/timezone` | yes | `{hostname}`, `{timezone}` |
+| GET | `/wifi/scan` | yes | nearby networks: `ssid`, `signal`, `secure`, `in_use` |
+| POST | `/wifi/connect` `/wifi/forget` | yes | `{ssid, password}`, `{ssid}`; result `{connected, message}` |
 
 Upload `meta` fields: `name` (required), `start`, `duration` (2-1800 s), `crossfade`
 (0-10 s, at most a third of `duration`), `audio_gain`, `no_audio`, `license` (SPDX id),
