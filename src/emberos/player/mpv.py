@@ -42,6 +42,15 @@ _PROBE_PROPS = (
 )
 
 
+OVERLAY_ID = 1
+
+
+def overlay_ass(text: str) -> str:
+    """Small bottom-right caption; text is escaped so it cannot inject ASS tags."""
+    safe = text.replace("\\", "/").replace("{", "(").replace("}", ")").replace("\n", "\\N")
+    return "{\\an3\\fs26\\bord1.5\\shad0\\1c&HFFFFFF&\\3c&H000000&\\1a&H20&}" + safe
+
+
 def build_mpv_args(
     cfg: PlayerConfig,
     ipc_socket: Path,
@@ -260,19 +269,22 @@ class MpvBackend(PlayerBackend):
         self._next_id += 1
         fut: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
         self._pending[rid] = fut
-        payload = json.dumps({"command": list(args), "request_id": rid}) + "\n"
+        # a single dict argument is an mpv command with named arguments
+        command: Any = args[0] if len(args) == 1 and isinstance(args[0], dict) else list(args)
+        name = command.get("name") if isinstance(command, dict) else args[0]
+        payload = json.dumps({"command": command, "request_id": rid}) + "\n"
         try:
             self._writer.write(payload.encode())
             await self._writer.drain()
             reply = await asyncio.wait_for(fut, timeout=self._ipc_timeout)
         except TimeoutError:
-            raise PlayerError(f"mpv did not answer {args[0]!r} within {self._ipc_timeout}s") from None
+            raise PlayerError(f"mpv did not answer {name!r} within {self._ipc_timeout}s") from None
         except (ConnectionError, OSError) as exc:
             raise PlayerError(f"mpv IPC failure: {exc}") from exc
         finally:
             self._pending.pop(rid, None)
         if reply.get("error") != "success":
-            raise PlayerError(f"mpv {args[0]}: {reply.get('error')}")
+            raise PlayerError(f"mpv {name}: {reply.get('error')}")
         return reply.get("data")
 
     async def get(self, prop: str) -> Any:
@@ -330,6 +342,17 @@ class MpvBackend(PlayerBackend):
         for opt in fit_options(fit):
             name, value = opt[2:].split("=", 1)
             await self.set(name, value)
+
+    async def set_overlay(self, text: str | None) -> None:
+        if not text:
+            await self.command({"name": "osd-overlay", "id": OVERLAY_ID, "format": "none", "data": ""})
+            await self.set("osd-level", 0)
+            return
+        # overlays are only drawn when the OSD is enabled; osd-level 1 shows no other OSD by itself
+        await self.set("osd-level", 1)
+        await self.command(
+            {"name": "osd-overlay", "id": OVERLAY_ID, "format": "ass-events", "res_y": 720, "data": overlay_ass(text)}
+        )
 
     async def probe(self) -> PlaybackProbe:
         values = await asyncio.gather(*(self.get(p) for p in _PROBE_PROPS))

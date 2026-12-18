@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from emberos.display import display_signature, hdmi_alsa_device, list_connectors, select_output
+from emberos.display import Connector, display_signature, hdmi_alsa_device, list_connectors, select_output
 
 
 def make_conn(sysfs: Path, name: str, status: str, edid: bytes = b"", modes: str = "") -> None:
@@ -54,3 +54,17 @@ def test_hdmi_alsa_mapping(tmp_path: Path) -> None:
     assert hdmi_alsa_device(out, cards) == "alsa/hdmi:CARD=vc4hdmi1,DEV=0"
     assert hdmi_alsa_device(None, cards) is None
     assert hdmi_alsa_device(out, tmp_path / "nope") is None
+
+
+def test_cec_device_mapping(tmp_path: Path) -> None:
+    from emberos.display.cec import cec_device_for
+
+    def conn(name: str) -> Connector:
+        return Connector(card=1, name=name, status="connected", modes=(), edid_sha256=None)
+
+    assert cec_device_for(conn("HDMI-A-1"), tmp_path) is None
+    (tmp_path / "cec0").touch()
+    (tmp_path / "cec1").touch()
+    assert cec_device_for(conn("HDMI-A-1"), tmp_path) == tmp_path / "cec0"
+    assert cec_device_for(conn("HDMI-A-2"), tmp_path) == tmp_path / "cec1"
+    assert cec_device_for(None, tmp_path) == tmp_path / "cec0"

@@ -49,6 +49,9 @@ class ControlServer:
             "mute": lambda a: self.sup.cmd_mute(a.get("muted")),
             "fit": lambda a: self.sup.cmd_fit(a.get("fit")),
             "scene": lambda a: self.sup.cmd_scene(a.get("id")),
+            "overlay": lambda a: self.sup.cmd_overlay(a.get("text")),
+            "display": lambda a: self.sup.cmd_display(a.get("power")),
+            "system": lambda a: self.sup.cmd_system(),
         }
         self.handlers = handlers
 

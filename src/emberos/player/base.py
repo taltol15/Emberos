@@ -84,6 +84,10 @@ class PlayerBackend(abc.ABC):
     async def set_fit(self, fit: str) -> None: ...
 
     @abc.abstractmethod
+    async def set_overlay(self, text: str | None) -> None:
+        """Show a small text caption over the video (None removes it)."""
+
+    @abc.abstractmethod
     async def probe(self) -> PlaybackProbe:
         """Sample playback state. Raises PlayerError if the player does not answer."""
 

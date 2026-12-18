@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 from collections import deque
 from collections.abc import Callable
@@ -24,7 +25,7 @@ from typing import Any
 
 from . import __version__
 from .config import VIDEO_FITS, Config
-from .display import Connector, display_signature, select_output
+from .display import Connector, cec, display_signature, select_output
 from .player.base import DropCounter, MediaSpec, PlaybackProbe, PlayerBackend, PlayerError
 from .scenes.library import SceneLibrary
 from .scenes.manifest import Scene
@@ -46,6 +47,9 @@ class PlayerState(StrEnum):
     RECOVERING = "recovering"
     WAITING_FOR_DISPLAY = "waiting_for_display"
     NO_SCENE = "no_scene"
+
+
+MAX_OVERLAY_CHARS = 200
 
 
 class CommandError(ValueError):
@@ -104,6 +108,8 @@ class Supervisor:
         self._lock = asyncio.Lock()
         self._wake = asyncio.Event()
         self._stopping = False
+        self.overlay_text: str | None = None
+        self.last_power_request: dict[str, Any] | None = None
 
     # -- helpers -----------------------------------------------------------
 
@@ -350,6 +356,11 @@ class Supervisor:
         self.dec_drops.reset()
         self.state = PlayerState.PAUSED if self.user.paused else PlayerState.PLAYING
         self._event("scene", f"playing {scene.id}")
+        if self.overlay_text:
+            try:
+                await backend.set_overlay(self.overlay_text)
+            except PlayerError as exc:
+                log.warning("cannot show overlay: %s", exc)
         if scene.synthetic:
             self.warnings.add("synthetic_test_scene")
         else:
@@ -484,12 +495,66 @@ class Supervisor:
             self.next_attempt_at = 0.0
         self.wake()
 
+    async def cmd_overlay(self, text: Any) -> str | None:
+        """Show (or with None/"" remove) a small caption, e.g. the web setup address."""
+        if text is not None and not isinstance(text, str):
+            raise CommandError("invalid_argument", "text must be a string or null")
+        if text:
+            if len(text) > MAX_OVERLAY_CHARS or any(ord(c) < 32 and c != "\n" for c in text):
+                raise CommandError("invalid_argument", f"text must be at most {MAX_OVERLAY_CHARS} printable chars")
+        async with self._lock:
+            self.overlay_text = text or None
+            await self._with_backend(lambda b: b.set_overlay(self.overlay_text))
+        return self.overlay_text
+
+    async def cmd_display(self, power: Any) -> dict[str, Any]:
+        """Ask the display to wake up or enter standby via HDMI-CEC (best effort)."""
+        if power not in ("on", "standby"):
+            raise CommandError("invalid_argument", "power must be 'on' or 'standby'")
+        cap = cec.capability(self.output)
+        ok, message = await cec.set_power(cap, power == "on")
+        self.last_power_request = {"t": round(time.time(), 1), "power": power, "sent": ok, "message": message}
+        self._event("display", f"CEC {power}: {'sent' if ok else 'failed'}")
+        return {"supported": cap.available, "sent": ok, "message": message}
+
+    async def cmd_system(self) -> dict[str, Any]:
+        from . import diagnostics  # local import: diagnostics imports the control client
+
+        def collect() -> dict[str, Any]:
+            mem = diagnostics.meminfo()
+            try:
+                st = os.statvfs(self.store.path.parent)
+                disk: dict[str, int | None] = {
+                    "free_mb": st.f_bavail * st.f_frsize // 2**20,
+                    "total_mb": st.f_blocks * st.f_frsize // 2**20,
+                }
+            except OSError:
+                disk = {"free_mb": None, "total_mb": None}
+            uptime = diagnostics.read("/proc/uptime")
+            return {
+                "temperature_c": diagnostics.cpu_temperature(),
+                "throttled": diagnostics.decode_throttled(diagnostics.run(["vcgencmd", "get_throttled"])),
+                "memory_mb": {
+                    "total": mem.get("MemTotal", 0) // 1024,
+                    "available": mem.get("MemAvailable", 0) // 1024,
+                },
+                "disk": disk,
+                "uptime_s": int(float(uptime.split()[0])) if uptime else None,
+                "load": (diagnostics.read("/proc/loadavg") or "").split()[:3],
+            }
+
+        return await asyncio.to_thread(collect)
+
     def cmd_scenes(self) -> dict[str, Any]:
         self.library.refresh()
         return {
             "scenes": [s.summary() for s in self.library.scenes.values()],
             "invalid": [{"path": p, "error": e} for p, e in self.library.invalid.items()],
         }
+
+    def _power_capability(self) -> dict[str, Any]:
+        cap = cec.capability(self.output)
+        return {"method": "cec" if cap.available else None, "available": cap.available, "detail": cap.reason}
 
     def status(self) -> dict[str, Any]:
         now = self.clock()
@@ -524,7 +589,10 @@ class Supervisor:
                 "connector": self.output.name if self.output else None,
                 "device": self.output.device if self.output else None,
                 "modes": list(self.output.modes[:8]) if self.output else [],
+                "power_control": self._power_capability(),
+                "last_power_request": self.last_power_request,
             },
+            "overlay": self.overlay_text,
             "health": {
                 "consecutive_failures": self.consecutive_failures,
                 "recent_failures": len(self.failures),

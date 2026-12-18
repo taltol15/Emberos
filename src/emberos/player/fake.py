@@ -27,6 +27,7 @@ class FakeBackend(PlayerBackend):
         self.volume = 0
         self.muted = False
         self.fit = "fit"
+        self.overlay: str | None = None
         self.fail_start = 0  # number of upcoming start() calls that fail
         self.fail_paths: set[Path] = set()
         self.hang_probe = False
@@ -97,6 +98,10 @@ class FakeBackend(PlayerBackend):
     async def set_fit(self, fit: str) -> None:
         self._require()
         self.fit = fit
+
+    async def set_overlay(self, text: str | None) -> None:
+        self._require()
+        self.overlay = text
 
     async def probe(self) -> PlaybackProbe:
         self._require()

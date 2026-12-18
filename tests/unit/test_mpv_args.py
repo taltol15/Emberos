@@ -80,3 +80,12 @@ def test_render_profile() -> None:
     assert not any(a.startswith("--profile") for a in _args(replace(PlayerConfig(), vo="drm")))
     cfg = parse_config({"player": {"render_profile": "evil"}})
     assert cfg.player.render_profile == "fast" and cfg.errors
+
+
+def test_overlay_text_cannot_inject_ass_tags() -> None:
+    from emberos.player.mpv import overlay_ass
+
+    out = overlay_ass("hi {\\pos(0,0)\\fs200}x\nnext")
+    body = out.split("}", 1)[1]
+    assert "{" not in body and "}" not in body and "\\fs200" not in body
+    assert "\\N" in body

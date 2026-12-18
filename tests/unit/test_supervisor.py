@@ -301,3 +301,36 @@ async def test_status_shape(h: Harness) -> None:
     assert st["display"]["connector"] == "HDMI-A-1"
     assert st["player"]["hwdec"] == "fake"
     assert st["scene"]["id"] == "synthetic-fireplace"
+
+
+async def test_overlay_is_validated_and_survives_restart(h: Harness) -> None:
+    await h.boot()
+    assert await h.sup.cmd_overlay("EmberOS setup: code 123 456") == "EmberOS setup: code 123 456"
+    assert h.backend.overlay == "EmberOS setup: code 123 456"
+    h.backend.crash()
+    await h.run_for(10)
+    assert h.sup.state == PlayerState.PLAYING
+    assert h.backend.overlay == "EmberOS setup: code 123 456"  # re-applied on the new process
+    assert h.sup.status()["overlay"] == "EmberOS setup: code 123 456"
+    assert await h.sup.cmd_overlay(None) is None
+    assert h.backend.overlay is None
+    for bad in (42, "x" * 201, "bad\x07bell"):
+        with pytest.raises(CommandError):
+            await h.sup.cmd_overlay(bad)
+
+
+async def test_display_power_reports_capability(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    await h.boot()
+    monkeypatch.setattr("emberos.display.cec.shutil.which", lambda _name: None)
+    result = await h.sup.cmd_display("standby")
+    assert result["supported"] is False and result["sent"] is False
+    assert "cec-ctl" in result["message"]
+    assert h.sup.status()["display"]["power_control"]["available"] is False
+    with pytest.raises(CommandError):
+        await h.sup.cmd_display("off")
+
+
+async def test_system_info(h: Harness) -> None:
+    info = await h.sup.cmd_system()
+    assert {"temperature_c", "throttled", "memory_mb", "disk", "uptime_s", "load"} <= set(info)
+    assert info["memory_mb"]["total"] > 0

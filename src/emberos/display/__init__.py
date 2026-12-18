@@ -1,7 +1,7 @@
 """Display detection via the DRM/KMS sysfs interface.
 
-Only reads ``/sys/class/drm``; it never changes display state. Physical
-display power control (HDMI-CEC, DPMS) is a Phase 3 feature.
+Only reads ``/sys/class/drm``; it never changes display state. Display power
+control over HDMI-CEC lives in :mod:`emberos.display.cec`.
 """
 
 from __future__ import annotations
