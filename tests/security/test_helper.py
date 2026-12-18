@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import socket
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -131,7 +132,16 @@ def test_hotspot(tmp_path: Path) -> None:
     h = make(tmp_path, run)
     r = h.hotspot_start()
     assert r["ssid"].startswith("EmberOS-Setup-") and len(r["password"]) == 10
-    assert any("hotspot" in c for c in run.calls)
+    calls = [" ".join(c) for c in run.calls]
+    assert not any(r["password"] in c for c in calls)  # never on a command line
+    assert any("connection up id emberos-setup" in c for c in calls)
+    key = h.nm_dir / "emberos-setup.nmconnection"
+    assert stat.S_IMODE(key.stat().st_mode) == 0o600
+    text = key.read_text()
+    assert "mode=ap" in text and "autoconnect=false" in text and f"psk={r['password']}" in text
+    assert "interface-name=wlan0" in text and "method=shared" in text
+    h.hotspot_stop()
+    assert not key.exists()
     run2 = FakeRun({"device status": (0, "eth0:ethernet:connected:Wired")})
     with pytest.raises(H.HelperError):
         make(tmp_path / "b", run2).hotspot_start()

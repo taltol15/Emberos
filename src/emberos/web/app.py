@@ -28,6 +28,7 @@ from typing import Any
 from aiohttp import BodyPartReader, web
 
 from .. import __version__
+from .. import helper as helper_mod
 from ..config import Config, load_config
 from ..paths import Paths
 from ..scenes import package
@@ -35,7 +36,7 @@ from ..scenes.library import SceneLibrary
 from ..scenes.manifest import AUDIO_EXTS, CATEGORIES, VIDEO_EXTS, ManifestError, ensure_inside, load_scene
 from ..systemd import notify
 from ..tools import import_scene
-from . import auth, backup, scheduler, tls
+from . import auth, backup, provisioning, scheduler, tls
 from .db import Database
 from .jobs import ImportManager
 from .player import PlayerClient, PlayerCommandError, PlayerUnavailable
@@ -79,6 +80,7 @@ class WebState:
     overlay_shown: str | None = None
     tls: tls.TlsManager | None = None
     tls_error: str | None = None
+    setup_net: provisioning.SetupNetwork | None = None
 
     @property
     def setup_required(self) -> bool:
@@ -759,7 +761,10 @@ async def device_get(request: web.Request) -> web.Response:
         available = True
     except ApiError:
         info, wifi, available = {"hostname": tls.current_hostname(), "timezone": None}, None, False
-    return web.json_response({"available": available, **info, "wifi": wifi})
+    setup = st(request).setup_net
+    return web.json_response(
+        {"available": available, **info, "wifi": wifi, "setup_wifi": setup.public() if setup else None}
+    )
 
 
 async def device_timezones(request: web.Request) -> web.Response:
@@ -793,11 +798,39 @@ async def device_set(request: web.Request) -> web.Response:
 
 
 async def wifi_scan(request: web.Request) -> web.Response:
+    setup = st(request).setup_net
+    if setup is not None and setup.active is not None:
+        # the radio is the setup access point now: offer the list taken before it opened
+        return web.json_response({"networks": setup.networks, "cached": True})
     return web.json_response({"networks": await call_helper(request, "wifi_scan")})
 
 
 async def wifi_connect(request: web.Request) -> web.Response:
+    s = st(request)
     data = await json_body(request)
+    setup = s.setup_net
+    if setup is not None and setup.active is not None:
+        # joining another network closes the setup network the phone is using, so answer
+        # first and switch in the background
+        try:
+            ssid = helper_mod.valid_ssid(data.get("ssid"))
+            psk = helper_mod.valid_psk(data.get("password"))
+        except helper_mod.HelperError as exc:
+            raise ApiError(400, "invalid_argument", exc.message) from exc
+        setup.switching(ssid)
+        s.db.audit("wifi_connect", f"{ssid:.32} (from the setup network)")
+
+        async def switch() -> None:
+            with contextlib.suppress(ApiError):
+                await call_helper(request, "wifi_connect", {"ssid": ssid, "password": psk})
+
+        task = asyncio.get_running_loop().create_task(switch())
+        _BACKGROUND.add(task)
+        task.add_done_callback(_BACKGROUND.discard)
+        await refresh_overlay(s)
+        return web.json_response(
+            {"switching": True, "ssid": ssid, "address": f"http://{tls.current_hostname()}.local/"}, status=202
+        )
     result = await call_helper(request, "wifi_connect", {"ssid": data.get("ssid"), "password": data.get("password")})
     st(request).db.audit("wifi_connect", f"{data.get('ssid')!s:.32} ok={result.get('connected')}")
     return web.json_response(result)
@@ -1042,6 +1075,18 @@ def build_state(cfg: Config, paths: Paths) -> WebState:
         extra_hosts=set(cfg.web.extra_hosts),
         helper=PlayerClient(paths.helper_socket, timeout=60.0),
     )
+    helper = state.helper
+    assert helper is not None
+
+    async def helper_call(cmd: str, args: dict[str, Any] | None) -> Any:
+        try:
+            return await helper.call(cmd, args)
+        except (PlayerUnavailable, PlayerCommandError) as exc:
+            raise provisioning.HelperFailed(str(exc)) from exc
+
+    state.setup_net = provisioning.SetupNetwork(
+        helper_call, enabled=cfg.web.setup_wifi, offline_after=float(cfg.web.setup_wifi_after)
+    )
     reset_flag = paths.web_state_dir / "reset-admin"
     if reset_flag.exists():
         db.delete_admin()
@@ -1077,13 +1122,46 @@ def write_pairing_file(state: WebState) -> None:
         log.warning("cannot write pairing code file: %s", exc)
 
 
+def overlay_text(state: WebState) -> str | None:
+    lines = []
+    hotspot = state.setup_net.overlay() if state.setup_net is not None else None
+    if hotspot:
+        lines.append(hotspot)
+        if state.setup_required and state.pairing is not None:
+            lines.append(f"Setup code {state.pairing.display}")
+    elif state.setup_required:
+        lines.append(setup_overlay_text(state))
+    text = "\n".join(lines)
+    return text[:200] or None
+
+
 async def refresh_overlay(state: WebState) -> None:
-    text = setup_overlay_text(state) if state.setup_required else None
+    text = overlay_text(state)
     try:
         await state.player.call("overlay", {"text": text})
         state.overlay_shown = text
     except (PlayerUnavailable, PlayerCommandError) as exc:
         log.debug("overlay not updated: %s", exc)
+
+
+async def setup_network_loop(state: WebState) -> None:
+    net = state.setup_net
+    if net is None:
+        return
+    while True:
+        before = net.overlay()
+        delay = 10.0
+        try:
+            delay = await net.step()
+        except Exception:  # keep the loop alive; the next step retries
+            log.exception("setup network check failed")
+        if net.overlay() != before:
+            if net.active is not None:
+                state.db.audit("setup_wifi_opened", net.active["ssid"])
+            elif net.last_event:
+                state.db.audit("setup_wifi_closed", net.last_event)
+            await refresh_overlay(state)
+        await asyncio.sleep(delay)
 
 
 async def background(state: WebState) -> None:
@@ -1092,12 +1170,10 @@ async def background(state: WebState) -> None:
     last_purge = 0.0
     last_tls = time.time()
     while True:
-        if state.setup_required:
-            if state.pairing is not None and state.pairing.code != last_code:
-                write_pairing_file(state)
-                last_code = state.pairing.code
-            await refresh_overlay(state)
-        elif state.overlay_shown is not None:
+        if state.setup_required and state.pairing is not None and state.pairing.code != last_code:
+            write_pairing_file(state)
+            last_code = state.pairing.code
+        if overlay_text(state) is not None or state.overlay_shown is not None:
             await refresh_overlay(state)
         if time.time() - last_purge > 3600:
             state.db.purge_sessions(time.time())
@@ -1134,6 +1210,7 @@ async def serve(cfg: Config, paths: Paths) -> None:
     tasks = [
         asyncio.create_task(state.jobs.run(), name="jobs"),
         asyncio.create_task(background(state), name="overlay"),
+        asyncio.create_task(setup_network_loop(state), name="setup-wifi"),
     ]
     if state.scheduler is not None:
         tasks.append(asyncio.create_task(state.scheduler.run(), name="scheduler"))

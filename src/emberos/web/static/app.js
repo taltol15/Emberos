@@ -867,6 +867,7 @@ function wifiSection() {
   const list = h("div", { class: "wifi-list" });
   const status = h("div", { class: "muted" });
   const scanBtn = h("button", { text: t("wifi_scan") });
+  const setupNote = h("p", { class: "note", hidden: true, text: t("setup_wifi_active") });
 
   async function loadStatus() {
     try {
@@ -875,6 +876,9 @@ function wifiSection() {
       if (!dev.available || !w || !w.available) { status.textContent = t("wifi_unavailable"); scanBtn.hidden = true; return false; }
       const lines = w.devices.map((d) => `${d.type === "wifi" ? "Wi-Fi" : t("ethernet")}: ${d.connection || t("not_connected")}`);
       status.textContent = lines.join(" · ") + (w.hotspot ? ` · ${t("hotspot_on")}` : "");
+      const setup = dev.setup_wifi;
+      setupNote.hidden = !(setup && setup.active);
+      if (setup && setup.active) scan();
       return true;
     } catch (e) { status.textContent = errText(e); return false; }
   }
@@ -890,6 +894,12 @@ function wifiSection() {
         btn.disabled = true; err.textContent = t("wifi_connecting");
         try {
           const r = await api("POST", "/wifi/connect", { ssid: net.ssid, password: net.secure ? pw.value : "" });
+          if (r.switching) {
+            box.replaceChildren(h("p", { class: "ok", text: t("setup_wifi_switching", { ssid: r.ssid }) }),
+              h("p", {}, t("setup_wifi_then"), " ", h("bdi", { dir: "ltr", text: r.address })),
+              h("p", { class: "muted", text: t("setup_wifi_retry") }));
+            return;
+          }
           err.textContent = r.connected ? "" : `${t("wifi_failed")} ${r.message || ""}`;
           if (r.connected) { toast(t("wifi_connected")); loadStatus(); scan(); }
         } catch (ex) { err.textContent = errText(ex); } finally { btn.disabled = false; }
@@ -921,7 +931,7 @@ function wifiSection() {
   }
 
   scanBtn.addEventListener("click", scan);
-  box.append(status, h("p", { class: "note", text: t("wifi_note") }), h("div", { class: "row" }, scanBtn), list);
+  box.append(status, setupNote, h("p", { class: "note", text: t("wifi_note") }), h("div", { class: "row" }, scanBtn), list);
   loadStatus();
   return box;
 }

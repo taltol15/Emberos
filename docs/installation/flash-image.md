@@ -12,6 +12,10 @@
    partition (FAT, readable on any computer) to add Wi-Fi or an SSH key - see
    `os/provisioning/cloud-init/`.
 5. Insert, connect HDMI0, power on. The scene starts automatically.
+6. No network after about 90 seconds (no cable, no Wi-Fi configured)? The device opens a
+   setup Wi-Fi network and shows its name, password and address on the TV. Join it with a
+   phone, open the address, set the page password with the code on the TV, then choose your
+   home Wi-Fi on the System page (see web-management.md, "First start without a network").
 
 Security defaults: SSH disabled, administrator account `emberadmin` locked
 (no password), SSH host keys and machine-id generated on first boot.

@@ -3,3 +3,6 @@ ffmpeg
 alsa-utils
 python3-aiohttp
 v4l-utils
+openssl
+iproute2
+network-manager

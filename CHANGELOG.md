@@ -21,6 +21,10 @@ versioning: [SemVer](https://semver.org/).
   The System page offers the certificate with install steps and its fingerprint
   (`emberos-webctl ca-fingerprint`, `new-ca`). HTTP stays available; `[web] redirect_http`.
 
+- First start without a network: after 90 seconds offline the device opens a setup Wi-Fi
+  network (new random WPA2 password, shown on the TV), lets the owner pick the home Wi-Fi on
+  the System page, and closes it when online or after 30 minutes.
+
 ### Fixed (Phase 3)
 - After renaming the device, `<new-name>.local` was refused (421) until the web service
   restarted: with `ProtectHostname=yes` it kept the old name. The name is now read from

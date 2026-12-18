@@ -508,3 +508,50 @@ async def test_https_ca_download_redirect_and_real_handshake(tmp_path: Path) -> 
                         pass
         finally:
             await runner.cleanup()
+
+
+async def test_wifi_from_the_setup_network(tmp_path: Path) -> None:
+    import socket as _socket
+
+    from emberos import helper as H
+    from emberos.web.app import overlay_text
+    from tests.security.test_helper import FakeRun, make
+
+    async with web_env(tmp_path) as env:
+        net = env.state.setup_net
+        assert net is not None
+        net.active = {"ssid": "EmberOS-Setup-0042", "password": "abcdefghjk", "address": "10.42.0.1"}
+        net.networks = [{"ssid": "Home", "signal": 70, "secure": True, "in_use": False}]
+        text = overlay_text(env.state)
+        assert text is not None and "EmberOS-Setup-0042" in text and "abcdefghjk" in text
+        assert env.state.pairing is not None and env.state.pairing.display in text  # setup code too
+        await env.setup()
+        assert "Setup code" not in (overlay_text(env.state) or "")
+
+        run = FakeRun({"device status": (0, "wlan0:wifi:connected:emberos-setup")})
+        helper = make(tmp_path / "h", run)
+        path = env.paths.helper_socket
+        path.parent.mkdir(parents=True, exist_ok=True)
+        srv = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+        srv.bind(str(path))
+        srv.listen(4)
+        task = asyncio.create_task(H.serve(helper, srv, idle_exit=30))
+        try:
+            st, data = await env.req("GET", "/wifi/scan")
+            assert st == 200 and data["cached"] and data["networks"][0]["ssid"] == "Home"
+            st, data = await env.req("POST", "/wifi/connect", {"ssid": "Home", "password": "short"})
+            assert st == 400 and net.active is not None  # validated before switching
+            st, data = await env.req("POST", "/wifi/connect", {"ssid": "Home", "password": "secret-pass-1"})
+            assert st == 202 and data["switching"] and data["address"].endswith(".local/")
+            assert net.active is None and net.switching_to == "Home"
+            for _ in range(50):
+                if any("connection up id" in " ".join(c) and "emberos-setup" not in " ".join(c) for c in run.calls):
+                    break
+                await asyncio.sleep(0.02)
+            calls = [" ".join(c) for c in run.calls]
+            assert any("connection up id" in c for c in calls), calls
+            assert not any("secret-pass-1" in c for c in calls)
+            st, data = await env.req("GET", "/device")
+            assert data["setup_wifi"]["switching_to"] == "Home"
+        finally:
+            task.cancel()

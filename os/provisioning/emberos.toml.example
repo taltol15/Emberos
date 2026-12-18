@@ -45,6 +45,8 @@ require_display = true
 # port = 80
 # https_port = 443        # HTTPS with the device's own certificate authority (ADR-0011); 0 = off
 # redirect_http = false   # send http:// visitors to https:// (install the certificate on every phone first)
+# setup_wifi = true       # open a setup Wi-Fi network when the device is offline (T-15)
+# setup_wifi_after = 90   # seconds offline before it opens
 # max_upload_mib = 4096
 # min_free_mib = 1024     # uploads are refused below this much free storage
 # session_days = 14

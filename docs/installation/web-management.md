@@ -35,6 +35,21 @@ out, and shows a new setup code on the TV.
   zone, restart and shutdown, Wi-Fi (through `emberos-helper`, ADR-0010); settings backup and
   restore (the file never holds the password or Wi-Fi passwords).
 
+## First start without a network
+If the device has been offline for 90 seconds and has Wi-Fi, it opens a setup network
+`EmberOS-Setup-NNNN` with a new random WPA2 password and shows both on the TV, with the
+address `http://10.42.0.1`. Join it with a phone, open the address, set the page password
+(the code is also on the TV), then pick your home Wi-Fi on the System page. The device
+switches to it; reconnect the phone to your Wi-Fi and open `http://<name>.local`. If the
+password was wrong, the setup network reopens about two minutes later with a new password.
+
+The setup network closes as soon as the device is online (Wi-Fi or Ethernet) and after 30
+minutes at the latest; after that time-out it opens again only after a restart. Turn it off
+with `setup_wifi = false` in `[web]`; `setup_wifi_after` sets the delay (seconds).
+
+Not yet tested on hardware: whether the Pi's Wi-Fi needs a country setting before it can
+act as an access point on a fresh image.
+
 ## Encrypted connection (HTTPS)
 Each device creates its own certificate authority on first start (ADR-0011). To use
 `https://<name>.local/` without browser warnings, install the device certificate once on each
@@ -53,4 +68,4 @@ The plain `http://` page stays available. Once every phone uses HTTPS, set
   addresses regardless.
 - No accounts, no cloud, no telemetry. The page loads nothing from the internet.
 - Settings: `[web]` in `/etc/emberos/emberos.toml` (`port`, `https_port`,
-  `redirect_http`, `bind`, `max_upload_mib`, `min_free_mib`, `session_days`, `extra_hosts`).
+  `redirect_http`, `setup_wifi`, `setup_wifi_after`, `bind`, `max_upload_mib`, `min_free_mib`, `session_days`, `extra_hosts`).

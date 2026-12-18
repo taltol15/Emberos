@@ -44,6 +44,7 @@ CMD_TIMEOUT = 40.0
 POWER_COOLDOWN_S = 60.0
 ALLOWED_USERS = ("emberos-web",)
 HOTSPOT_CON = "emberos-setup"
+HOTSPOT_ADDRESS = "10.42.0.1"
 WIFI_CON_PREFIX = "emberos-wifi-"
 
 HOSTNAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
@@ -132,6 +133,41 @@ def wifi_keyfile(con_id: str, ssid: str, psk: str | None) -> str:
         lines += ["[wifi-security]", "key-mgmt=wpa-psk", f"psk={keyfile_escape(psk)}", ""]
     lines += ["[ipv4]", "method=auto", "", "[ipv6]", "addr-gen-mode=default", "method=auto", ""]
     return "\n".join(lines)
+
+
+def hotspot_keyfile(ifname: str, ssid: str, psk: str) -> str:
+    """Access point for first setup: WPA2-PSK (CCMP), 2.4 GHz, NAT/DHCP at 10.42.0.1, never
+    started automatically by NetworkManager (only by the web service while offline)."""
+    return "\n".join(
+        [
+            "[connection]",
+            f"id={HOTSPOT_CON}",
+            f"uuid={uuid.uuid4()}",
+            "type=wifi",
+            f"interface-name={keyfile_escape(ifname)}",
+            "autoconnect=false",
+            "",
+            "[wifi]",
+            "mode=ap",
+            "band=bg",
+            f"ssid={keyfile_escape(ssid)}",
+            "",
+            "[wifi-security]",
+            "key-mgmt=wpa-psk",
+            "proto=rsn",
+            "pairwise=ccmp",
+            "group=ccmp",
+            f"psk={keyfile_escape(psk)}",
+            "",
+            "[ipv4]",
+            f"address1={HOTSPOT_ADDRESS}/24",
+            "method=shared",
+            "",
+            "[ipv6]",
+            "method=disabled",
+            "",
+        ]
+    )
 
 
 def con_id_for(ssid: str) -> str:
@@ -301,21 +337,31 @@ class Helper:
         wifi = next((d for d in status["devices"] if d["type"] == "wifi"), None)
         if wifi is None:
             raise HelperError("unsupported", "no Wi-Fi device")
+        if not re.match(r"^[A-Za-z0-9_.-]{1,15}$", wifi["device"]):
+            raise HelperError("failed", "unexpected Wi-Fi device name")
         ssid = f"EmberOS-Setup-{secrets.randbelow(10000):04d}"
         password = "".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(10))
         self.run(["nmcli", "connection", "delete", "id", HOTSPOT_CON], CMD_TIMEOUT)
-        self._check(
-            [
-                *("nmcli", "device", "wifi", "hotspot", "ifname", wifi["device"]),
-                *("con-name", HOTSPOT_CON, "ssid", ssid, "band", "bg", "password", password),
-            ],
-            "hotspot",
-        )
-        return {"ssid": ssid, "password": password, "address": "10.42.0.1"}
+        # the password goes into a root-only keyfile, never onto a command line
+        self.nm_dir.mkdir(parents=True, exist_ok=True)
+        path = self.nm_dir / f"{HOTSPOT_CON}.nmconnection"
+        fd = os.open(path.with_suffix(".tmp"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(hotspot_keyfile(wifi["device"], ssid, password))
+        path.with_suffix(".tmp").replace(path)
+        self.run(["nmcli", "radio", "wifi", "on"], CMD_TIMEOUT)
+        self._check(["nmcli", "connection", "reload"], "NetworkManager reload")
+        rc, out = self.run(["nmcli", "--wait", "30", "connection", "up", "id", HOTSPOT_CON], 45.0)
+        if rc != 0:
+            path.unlink(missing_ok=True)
+            self.run(["nmcli", "connection", "reload"], CMD_TIMEOUT)
+            raise HelperError("failed", f"setup network: {out[-300:]}")
+        return {"ssid": ssid, "password": password, "address": HOTSPOT_ADDRESS}
 
     def hotspot_stop(self) -> dict[str, Any]:
         self.run(["nmcli", "connection", "down", "id", HOTSPOT_CON], CMD_TIMEOUT)
         self.run(["nmcli", "connection", "delete", "id", HOTSPOT_CON], CMD_TIMEOUT)
+        (self.nm_dir / f"{HOTSPOT_CON}.nmconnection").unlink(missing_ok=True)
         return {"stopped": True}
 
     def dispatch(self, cmd: str, args: dict[str, Any]) -> Any:
