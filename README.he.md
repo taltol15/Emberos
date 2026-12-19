@@ -46,7 +46,7 @@ EmberOS הופך Raspberry Pi 4 וטלוויזיה לאח בוערת (או לג�
 - **Raspberry Pi Imager** (צורב את מערכת ההפעלה על הכרטיס): <https://www.raspberrypi.com/software/>
 - **Raspberry Pi OS Lite 64-bit**, אם רוצים להוריד לבד: <https://www.raspberrypi.com/software/operating-systems/>
 - **Debian 13** למחשב רגיל (בחרו את המתקין הקטן "netinst"): <https://www.debian.org/download>
-- **EmberOS** עצמו: המאגר הזה. קובץ מוכן לצריבה מתוכנן, אבל עוד לא קיים.
+- **EmberOS** עצמו: המאגר הזה, או קובץ ההתקנה מדף [Releases](https://github.com/taltol15/emberos/releases) (הגרסה האחרונה: 0.1.0, תצוגה מוקדמת). קובץ מוכן לצריבה מתוכנן, אבל עוד לא קיים.
 
 ## התקנה על Raspberry Pi 4
 

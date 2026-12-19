@@ -49,7 +49,9 @@ on your home network. No cloud, no account, no ads, no telemetry.
   <https://www.raspberrypi.com/software/operating-systems/>
 - **Debian 13** for a PC (choose the small "netinst" installer):
   <https://www.debian.org/download>
-- **EmberOS** itself: this repository. A ready-made SD card image is planned but not available yet.
+- **EmberOS** itself: this repository, or the installer tarball from
+  [Releases](https://github.com/taltol15/emberos/releases) (latest: 0.1.0, preview).
+  A ready-made SD card image is planned but not available yet.
 
 ## Install on a Raspberry Pi 4
 
