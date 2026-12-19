@@ -38,6 +38,9 @@ Results: docs/benchmarks/results/2026-12-18-rpi4b-rev1.5-web-checks.md
 
 ## Phase 3 hardware checks (owner, on the Pi)
 
+On 2026-12-19 the owner updated the Pi and reported that it works well overall. Individual
+checks were not reported, so they stay "Not run" until each is confirmed.
+
 | ID | Check | Status |
 |---|---|---|
 | P3-01 | Restart and shut down from the System page | Not run |

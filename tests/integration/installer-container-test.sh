@@ -1,6 +1,6 @@
 #!/bin/bash
 # Installer/uninstaller test inside a Debian Trixie container (CI).
-# NOT a hardware test: uname is shimmed to aarch64, systemd is not running,
+# NOT a hardware test: uname is shimmed to aarch64 (then the real x86-64 path), systemd is not running,
 # and /boot/firmware is fake. It verifies idempotency, file layout, the
 # appliance-mode backup/restore logic and uninstall/purge behaviour.
 #
@@ -13,6 +13,7 @@ mkdir -p /shim
 # shellcheck disable=SC2016
 printf '#!/bin/sh\nif [ "$1" = -m ]; then echo aarch64; else exec /usr/bin/uname "$@"; fi\n' > /shim/uname
 chmod +x /shim/uname
+ORIG_PATH=$PATH
 export PATH=/shim:$PATH
 mkdir -p /boot/firmware
 ORIG_CMDLINE="console=tty1 root=PARTUUID=x rootwait"
@@ -92,4 +93,15 @@ grep -q "custom = true" /etc/emberos/emberos.toml || fail "config overwritten"
 ! id emberos-web 2>/dev/null || fail "web user not removed"
 [ ! -e /var/lib/emberos-web ] || fail "web state not purged"
 [ ! -e /var/lib/emberos ] || fail "state not purged"
+
+# experimental x86-64 PC path: the real (unshimmed) architecture of the CI runner
+if [ "$(PATH=$ORIG_PATH uname -m)" = x86_64 ]; then
+  rm -rf /boot/firmware
+  PATH=$ORIG_PATH /tmp/src/scripts/install/install.sh --image-build --appliance-display > /tmp/pc.log 2>&1 \
+    || { cat /tmp/pc.log; fail "x86-64 install"; }
+  grep -q "EXPERIMENTAL" /tmp/pc.log || fail "x86-64 install did not say experimental"
+  grep -q "platform: pc" /tmp/pc.log || fail "platform not reported"
+  [ -L /etc/systemd/system/multi-user.target.wants/emberos-player.service ] || fail "pc: service not enabled"
+  PATH=$ORIG_PATH /tmp/src/scripts/uninstall/uninstall.sh --yes --purge >/dev/null
+fi
 echo "installer container test: PASS"

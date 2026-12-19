@@ -31,6 +31,10 @@ versioning: [SemVer](https://semver.org/).
 - ADR-0008: the read-only overlay root was evaluated and deferred (it would drop scenes,
   passwords, Wi-Fi and name changes at every restart without a separate data partition).
 
+- Experimental installer support for x86-64 PCs with Debian 13 and no desktop (not tested on
+  PC hardware); the installer warns when a desktop would hide the player.
+- Public README in English and Hebrew, PC install guide, download links.
+
 ### Fixed (Phase 3)
 - After renaming the device, `<new-name>.local` was refused (421) until the web service
   restarted: with `ProtectHostname=yes` it kept the old name. The name is now read from

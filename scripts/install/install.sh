@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# EmberOS installer for an existing Raspberry Pi OS Lite (64-bit, Trixie).
+# EmberOS installer for an existing Raspberry Pi OS Lite (64-bit, Trixie), or
+# experimentally for an x86-64 PC with Debian 13 "trixie" and no desktop.
 #
 # Safe to run repeatedly. Preserves /etc/emberos and /var/lib/emberos.
 # Usage: sudo ./scripts/install/install.sh [options]
@@ -33,7 +34,7 @@ while [ $# -gt 0 ]; do
     --no-start) DO_START=0 ;;
     --image-build) IMAGE_BUILD=1; YES=1; DO_APT=0; DO_START=0 ;;
     --force-os) FORCE_OS=1 ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     *) die "unknown option: $1" ;;
   esac
   shift
@@ -53,20 +54,38 @@ EMBEROS_VERSION="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' "$SRC_DIR/src/embero
 [[ "$EMBEROS_VERSION" =~ ^[0-9A-Za-z.+-]+$ ]] || die "cannot determine version"
 
 ARCH="$(uname -m)"
-[ "$ARCH" = aarch64 ] || die "unsupported architecture $ARCH (EmberOS requires 64-bit ARM, aarch64)"
+case "$ARCH" in
+  aarch64) PLATFORM=pi ;;
+  x86_64)
+    # Experimental: a PC with Debian 13 and no desktop (docs/installation/install-on-debian-pc.md).
+    PLATFORM=pc
+    warn "x86-64 PC support is EXPERIMENTAL and has not been tested on real hardware yet"
+    ;;
+  *) die "unsupported architecture $ARCH (EmberOS runs on 64-bit ARM Raspberry Pi OS, or experimentally on x86-64 Debian 13)" ;;
+esac
 
 # shellcheck disable=SC1091
 . /etc/os-release
 if [ "${ID:-}" != debian ] || [ "${VERSION_CODENAME:-}" != trixie ]; then
   if [ "$FORCE_OS" = 1 ]; then
-    warn "untested OS '${PRETTY_NAME:-unknown}' (expected Raspberry Pi OS Trixie 64-bit); continuing (--force-os)"
+    warn "untested OS '${PRETTY_NAME:-unknown}' (expected Raspberry Pi OS Lite 64-bit or Debian 13 'trixie'); continuing (--force-os)"
   else
-    die "unsupported OS '${PRETTY_NAME:-unknown}'. EmberOS requires Raspberry Pi OS Lite 64-bit (Trixie). Use --force-os to try anyway."
+    die "unsupported OS '${PRETTY_NAME:-unknown}'. EmberOS requires Raspberry Pi OS Lite 64-bit (Trixie) or, experimentally on a PC, Debian 13 'trixie'. Use --force-os to try anyway."
   fi
 fi
-[ -f /etc/rpi-issue ] || warn "/etc/rpi-issue missing: this does not look like Raspberry Pi OS"
+if [ "$PLATFORM" = pi ]; then
+  [ -f /etc/rpi-issue ] || warn "/etc/rpi-issue missing: this does not look like Raspberry Pi OS"
+fi
 
-if [ "$IMAGE_BUILD" = 0 ]; then
+# The player draws directly on the screen (DRM/KMS); a running desktop owns the screen.
+if [ "$IMAGE_BUILD" = 0 ] && { [ "$(systemctl get-default 2>/dev/null)" = graphical.target ] \
+    || systemctl is-enabled display-manager.service >/dev/null 2>&1; }; then
+  warn "a graphical desktop starts on this system. EmberOS needs the screen for itself and will not"
+  warn "show anything while the desktop runs. To boot to the console instead (undo: graphical.target):"
+  warn "  sudo systemctl set-default multi-user.target && sudo reboot"
+fi
+
+if [ "$IMAGE_BUILD" = 0 ] && [ "$PLATFORM" = pi ]; then
   MODEL="$(tr -d '\0' </proc/device-tree/model 2>/dev/null || echo unknown)"
   case "$MODEL" in
     *"Raspberry Pi 4"*) log "hardware: $MODEL" ;;
@@ -98,6 +117,7 @@ EmberOS $EMBEROS_VERSION will:
     (management page on port 80 of the local network; first-time setup needs
     the code shown on the TV, there is no default password)
   * keep existing /etc/emberos and /var/lib/emberos
+  * platform: $PLATFORM$([ "$PLATFORM" = pc ] && echo ' (experimental)')
   * appliance display mode: $APPLIANCE (backups of changed boot files go to /var/lib/emberos/backups)
 SUMMARY
 confirm "Continue?" || die "aborted by user"

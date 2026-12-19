@@ -1,7 +1,7 @@
-# Install EmberOS on Raspberry Pi OS Lite (Phase 1)
+# Install EmberOS on Raspberry Pi OS Lite
 
-This is the recommended path for the first hardware validation. It keeps SSH
-access for diagnostics.
+This is the recommended way to install EmberOS. It keeps SSH access for updates and
+diagnostics. (A PC instead? See [install-on-debian-pc.md](install-on-debian-pc.md).)
 
 ## You need
 - Raspberry Pi 4 Model B (2 GB+; validation target: 4 GB)
@@ -19,14 +19,13 @@ access for diagnostics.
 3. Write, insert the card, connect HDMI + network, power on. Wait ~2 minutes.
 
 ## 2. Copy EmberOS to the Pi
-Either clone the repository (you need access to it):
+Clone the repository on the Pi:
 ```sh
 ssh <user>@emberos.local
 sudo apt-get update && sudo apt-get install -y git
 git clone https://github.com/taltol15/emberos.git && cd emberos
-git checkout <branch-or-tag>
 ```
-or build a tarball on your computer and copy it:
+Or, without git on the Pi, build a tarball on your computer and copy it:
 ```sh
 # on your computer, in the repository
 scripts/release/build-tarball.sh            # -> dist/emberos-<ver>.tar.gz (+ .sha256)
@@ -40,10 +39,10 @@ sha256sum -c emberos-*.tar.gz.sha256 && tar xzf emberos-*.tar.gz && cd emberos-*
 sudo ./scripts/install/install.sh
 ```
 The installer checks architecture, OS release and free space, shows a summary
-and asks for confirmation. It installs `mpv ffmpeg python3 alsa-utils
-avahi-daemon`, creates the locked `emberos` system user, installs to
-`/opt/emberos`, generates the built-in scenes (several minutes on a Pi 4),
-installs and starts `emberos-player.service`.
+and asks for confirmation. It installs mpv, FFmpeg, Python, aiohttp, avahi, openssl and a
+few tools, creates the locked `emberos` and `emberos-web` system users, installs to
+`/opt/emberos`, generates the built-in scenes (several minutes on a Pi 4), and installs and
+starts the player, the web page and the root helper socket.
 
 *Appliance display mode* (asked during install): adds `quiet loglevel=3
 logo.nologo vt.global_cursor_default=0 consoleblank=0` to
@@ -71,7 +70,10 @@ see [web-management.md](web-management.md).
 Non-root users need to be in group `emberos` for `emberctl`
 (`sudo usermod -aG emberos $USER`, then log in again), or use `sudo`.
 
-## 5. Add your own video (Phase 1, manual)
+After the reboot, open `http://emberos.local` on your phone and enter the code shown on
+the TV to set the page password.
+
+## 5. Add your own video by hand (the web page is easier)
 ```sh
 sudo mkdir -p /var/lib/emberos/scenes/my-fire
 sudo cp fire.mp4 /var/lib/emberos/scenes/my-fire/video.mp4
@@ -92,7 +94,8 @@ Invalid values are reported by `emberctl status` (warning `config_errors`) and
 `emberos-diag`, and replaced by defaults.
 
 ## 7. Update / uninstall
-- Update: get the newer version and run the installer again (config and state are kept).
+- Update: `cd ~/emberos && git pull && sudo ./scripts/install/install.sh` (config, password
+  and scenes are kept).
   Previous releases stay in `/opt/emberos/releases/` until the next install of the same version.
 - Uninstall: `sudo ./scripts/uninstall/uninstall.sh` (keeps settings) or `--purge`.
 
