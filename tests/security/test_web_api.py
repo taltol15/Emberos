@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shutil
 import stat
 from collections.abc import AsyncIterator
@@ -302,7 +303,7 @@ async def test_device_endpoints_through_helper(tmp_path: Path) -> None:
         srv = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
         srv.bind(str(path))
         srv.listen(4)
-        task = asyncio.create_task(H.serve(helper, srv, idle_exit=30))
+        task = asyncio.create_task(H.serve(helper, srv, idle_exit=30, uids={os.geteuid()}))
         try:
             st, data = await env.req("GET", "/device")
             assert st == 200 and data["available"] and data["wifi"]["available"]
@@ -443,7 +444,7 @@ async def test_settings_backup_and_restore(tmp_path: Path) -> None:
         srv = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
         srv.bind(str(path))
         srv.listen(4)
-        task = asyncio.create_task(H.serve(helper, srv, idle_exit=30))
+        task = asyncio.create_task(H.serve(helper, srv, idle_exit=30, uids={os.geteuid()}))
         try:
             st, data = await env.req("POST", "/settings/restore?device=1", saved)
             assert st == 200 and "device.timezone" in data["applied"] and "device.hostname" in data["applied"]
@@ -535,7 +536,7 @@ async def test_wifi_from_the_setup_network(tmp_path: Path) -> None:
         srv = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
         srv.bind(str(path))
         srv.listen(4)
-        task = asyncio.create_task(H.serve(helper, srv, idle_exit=30))
+        task = asyncio.create_task(H.serve(helper, srv, idle_exit=30, uids={os.geteuid()}))
         try:
             st, data = await env.req("GET", "/wifi/scan")
             assert st == 200 and data["cached"] and data["networks"][0]["ssid"] == "Home"

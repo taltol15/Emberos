@@ -447,8 +447,11 @@ def listen_socket() -> socket.socket:
     return s
 
 
-async def serve(helper: Helper, sock: socket.socket, idle_exit: float = IDLE_EXIT_S) -> None:
-    uids = allowed_uids()
+async def serve(
+    helper: Helper, sock: socket.socket, idle_exit: float = IDLE_EXIT_S, uids: set[int] | None = None
+) -> None:
+    """``uids``: peers allowed to connect; root and emberos-web unless a test passes its own."""
+    uids = allowed_uids() if uids is None else uids
     last = time.monotonic()
     lock = asyncio.Lock()  # one privileged action at a time
 
