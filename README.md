@@ -25,6 +25,8 @@ on your home network. No cloud, no account, no ads, no telemetry.
   TV on/standby over HDMI-CEC (if the TV supports it), weekly schedule.
 - **Your own videos**: upload a clip from the phone; the device converts it into a seamless loop.
 - **Device settings**: name, time zone, Wi-Fi, restart and shutdown from the page.
+- **Clock on the screen** (optional): always, or for a few seconds every few minutes; date in
+  English or Hebrew; moves slightly so it does not burn into OLED or plasma screens.
 - **First start without a network**: a temporary setup Wi-Fi network, with its password shown
   on the TV.
 - **HTTPS** with a certificate unique to each device.

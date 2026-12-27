@@ -20,6 +20,7 @@ get `421`.
 | GET | `/status` | yes | player status, schedule state, running import jobs |
 | POST | `/player/{play,pause,stop,restart}` | yes | playback control |
 | PUT | `/player/volume` `/player/mute` `/player/fit` | yes | `{volume: 0-100}`, `{muted: true/false/"toggle"}`, `{fit: "fit"/"fill"/"stretch"}` |
+| PUT | `/player/clock` | yes | on-screen clock, full or partial: `{mode: "off"/"always"/"interval", interval_minutes: 1-720, duration_seconds: 3-600 (shorter than the interval), show_date, hour24, language: "en"/"he", position: "top-left"/"top-right"/"bottom-left"/"bottom-right", size: "small"/"medium"/"large", opacity: 20-100}`; unknown keys are refused; returns the full settings as `value`. Current settings: `player.clock` in `/status` |
 | POST | `/display/{on,standby}` | yes | TV power through HDMI-CEC; returns `{supported, sent, message}` |
 | GET | `/scenes` | yes | scene library (built-in and user) and invalid scenes |
 | GET | `/scenes/{id}/preview` | yes | preview image |

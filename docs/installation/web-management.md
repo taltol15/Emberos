@@ -31,6 +31,12 @@ out, and shows a new setup code on the TV.
 - **Schedule**: weekly rules, e.g. TV standby every night 23:00-07:00, or a specific scene
   and volume in the evening. The rule listed last wins when rules overlap. A manual change
   stays until the next rule starts or ends. When a stop/standby window ends, playback resumes.
+- **Clock on the screen** (System page): off, always, or for a few seconds every few
+  minutes (aligned to the clock: every 15 minutes means :00, :15, :30, :45). Date on or off,
+  24- or 12-hour time, English or Hebrew date, corner, size and opacity. Changes show on the TV
+  at once. In "always" mode the clock moves by a few pixels every minute against burn-in. The
+  clock is drawn above the scene by the player (no re-encoding) and is hidden while playback
+  is stopped. Also `emberctl clock [off|always|interval] [--every MIN] [--for SEC]`.
 - **System**: device status, password change, language, recent activity; device name, time
   zone, restart and shutdown, Wi-Fi (through `emberos-helper`, ADR-0010); settings backup and
   restore (the file never holds the password or Wi-Fi passwords).

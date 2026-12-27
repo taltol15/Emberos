@@ -30,6 +30,14 @@ def test_round_trip() -> None:
     assert plan.device == {"hostname": "living-room", "timezone": "Asia/Jerusalem"}
 
 
+def test_clock_round_trip() -> None:
+    clock = {"mode": "interval", "interval_minutes": 30, "duration_seconds": 20, "language": "he"}
+    data = build_backup({"enabled": False, "rules": []}, {"volume": 40, "muted": False, "clock": clock}, None)
+    plan = parse_backup(data)
+    assert plan.player["clock"]["interval_minutes"] == 30
+    assert plan.player["clock"]["position"] == "top-right"  # missing keys get defaults
+
+
 def test_without_player_or_device() -> None:
     data = build_backup({"enabled": False, "rules": []}, None, None)
     plan = parse_backup(data)
@@ -58,6 +66,9 @@ def test_without_player_or_device() -> None:
         lambda d: d.update(created="x" * 100),
         lambda d: d.update(schedule=[]),
         lambda d: d.update(player=[]),
+        lambda d: d["player"].update(clock={"mode": "always", "font": "/etc/passwd"}),
+        lambda d: d["player"].update(clock={"opacity": 1000}),
+        lambda d: d["player"].update(clock="always"),
     ],
 )
 def test_rejects(mutate: Any) -> None:

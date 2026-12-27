@@ -404,11 +404,16 @@ async def test_settings_backup_and_restore(tmp_path: Path) -> None:
         assert st == 200
         st, _ = await env.req("PUT", "/player/volume", {"volume": 35})
         assert st == 200
+        st, data = await env.req("PUT", "/player/clock", {"mode": "always", "language": "he"})
+        assert st == 200 and data["value"]["mode"] == "always", data
+        st, data = await env.req("PUT", "/player/clock", {"mode": "always", "shell": "x"})
+        assert st == 400 and data["error"]["code"] == "invalid_argument"
         async with env.client.get("/api/v1/settings/backup") as r:
             assert r.status == 200
             assert "attachment" in r.headers["Content-Disposition"]
             saved = json.loads(await r.read())
         assert saved["schedule"]["rules"][0]["id"] == "r1" and saved["player"]["volume"] == 35
+        assert saved["player"]["clock"]["mode"] == "always" and saved["player"]["clock"]["language"] == "he"
         assert "device" not in saved  # no helper running
         text = json.dumps(saved)
         assert "scrypt" not in text and "csrf" not in text
@@ -416,11 +421,13 @@ async def test_settings_backup_and_restore(tmp_path: Path) -> None:
         # change things, then restore
         st, _ = await env.req("PUT", "/schedule", {"enabled": False, "rules": []})
         st, _ = await env.req("PUT", "/player/volume", {"volume": 80})
+        st, _ = await env.req("PUT", "/player/clock", {"mode": "off"})
         saved["player"]["scene"] = "no-such-scene"
         saved["device"] = {"timezone": "Asia/Jerusalem", "hostname": "living-room"}
         st, data = await env.req("POST", "/settings/restore", saved)
         assert st == 200, data
         assert "schedule" in data["applied"] and "player.volume" in data["applied"]
+        assert "player.clock" in data["applied"]
         reasons = {x["item"]: x["reason"] for x in data["skipped"]}
         assert reasons == {
             "player.scene": "not_found",
@@ -431,6 +438,7 @@ async def test_settings_backup_and_restore(tmp_path: Path) -> None:
         assert data["enabled"] and data["rules"][0]["id"] == "r1"
         st, data = await env.req("GET", "/status")
         assert data["player"]["user"]["volume"] == 35
+        assert data["player"]["clock"]["mode"] == "always"
 
         st, data = await env.req("POST", "/settings/restore", {**saved, "admin": {"hash": "x"}})
         assert st == 400 and data["error"]["code"] == "invalid_backup"

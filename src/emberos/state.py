@@ -16,6 +16,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from .clock import ClockError, parse_clock
 from .config import SCENE_ID_RE
 
 log = logging.getLogger(__name__)
@@ -31,6 +32,7 @@ class UserState:
     stopped: bool = False
     active_scene: str | None = None
     video_fit: str | None = None
+    clock: dict[str, Any] | None = None  # on-screen clock settings, see clock.py
 
 
 def atomic_write_bytes(path: Path, data: bytes, mode: int = 0o640) -> None:
@@ -72,6 +74,12 @@ def _coerce(raw: Any, default_volume: int) -> UserState:
     fit = raw.get("video_fit")
     if fit in ("fit", "fill", "stretch"):
         st.video_fit = fit
+    clock = raw.get("clock")
+    if clock is not None:
+        try:
+            st.clock = parse_clock(clock).to_json()
+        except ClockError as exc:
+            log.warning("ignoring invalid clock settings in state: %s", exc)
     return st
 
 

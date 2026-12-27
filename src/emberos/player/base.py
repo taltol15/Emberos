@@ -8,6 +8,7 @@ system. A backend owns exactly one player process.
 from __future__ import annotations
 
 import abc
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -86,6 +87,14 @@ class PlayerBackend(abc.ABC):
     @abc.abstractmethod
     async def set_overlay(self, text: str | None) -> None:
         """Show a small text caption over the video (None removes it)."""
+
+    @abc.abstractmethod
+    async def set_clock(self, render: Callable[[int], str] | None) -> None:
+        """Draw the on-screen clock (None removes it).
+
+        ``render(res_x)`` returns ASS event text for an OSD that is 720 lines high and
+        ``res_x`` units wide (the width follows the screen's aspect ratio).
+        """
 
     @abc.abstractmethod
     async def probe(self) -> PlaybackProbe:

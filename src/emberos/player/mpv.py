@@ -13,7 +13,7 @@ import json
 import logging
 import os
 import signal
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -43,12 +43,22 @@ _PROBE_PROPS = (
 
 
 OVERLAY_ID = 1
+CLOCK_ID = 2
 
 
 def overlay_ass(text: str) -> str:
     """Small bottom-right caption; text is escaped so it cannot inject ASS tags."""
     safe = text.replace("\\", "/").replace("{", "(").replace("}", ")").replace("\n", "\\N")
     return "{\\an3\\fs26\\bord1.5\\shad0\\1c&HFFFFFF&\\3c&H000000&\\1a&H20&}" + safe
+
+
+def osd_res_x(dims: Any) -> int:
+    """OSD width in units of a 720-line OSD, from mpv's ``osd-dimensions`` (16:9 if unknown)."""
+    if isinstance(dims, dict):
+        w, h = dims.get("w"), dims.get("h")
+        if isinstance(w, (int, float)) and isinstance(h, (int, float)) and w > 0 and h > 0:
+            return max(320, min(4000, round(720 * w / h)))
+    return 1280
 
 
 def build_mpv_args(
@@ -141,6 +151,7 @@ class MpvBackend(PlayerBackend):
         self._pending: dict[int, asyncio.Future[Any]] = {}
         self._event_waiters: dict[str, list[asyncio.Future[dict[str, Any]]]] = {}
         self._next_id = 1
+        self._layers: set[int] = set()
         self.last_end_file_error: str | None = None
 
     # -- process lifecycle -------------------------------------------------
@@ -343,15 +354,40 @@ class MpvBackend(PlayerBackend):
             name, value = opt[2:].split("=", 1)
             await self.set(name, value)
 
+    async def _osd_level(self) -> None:
+        # overlays are only drawn when the OSD is enabled; osd-level 1 shows no other OSD by itself
+        await self.set("osd-level", 1 if self._layers else 0)
+
     async def set_overlay(self, text: str | None) -> None:
         if not text:
+            self._layers.discard(OVERLAY_ID)
             await self.command({"name": "osd-overlay", "id": OVERLAY_ID, "format": "none", "data": ""})
-            await self.set("osd-level", 0)
+            await self._osd_level()
             return
-        # overlays are only drawn when the OSD is enabled; osd-level 1 shows no other OSD by itself
-        await self.set("osd-level", 1)
+        self._layers.add(OVERLAY_ID)
+        await self._osd_level()
         await self.command(
             {"name": "osd-overlay", "id": OVERLAY_ID, "format": "ass-events", "res_y": 720, "data": overlay_ass(text)}
+        )
+
+    async def set_clock(self, render: Callable[[int], str] | None) -> None:
+        if render is None:
+            self._layers.discard(CLOCK_ID)
+            await self.command({"name": "osd-overlay", "id": CLOCK_ID, "format": "none", "data": ""})
+            await self._osd_level()
+            return
+        res_x = osd_res_x(await self.get("osd-dimensions"))
+        self._layers.add(CLOCK_ID)
+        await self._osd_level()
+        await self.command(
+            {
+                "name": "osd-overlay",
+                "id": CLOCK_ID,
+                "format": "ass-events",
+                "res_x": res_x,
+                "res_y": 720,
+                "data": render(res_x),
+            }
         )
 
     async def probe(self) -> PlaybackProbe:

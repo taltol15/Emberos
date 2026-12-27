@@ -334,3 +334,44 @@ async def test_system_info(h: Harness) -> None:
     info = await h.sup.cmd_system()
     assert {"temperature_c", "throttled", "memory_mb", "disk", "uptime_s", "load"} <= set(info)
     assert info["memory_mb"]["total"] > 0
+
+
+async def test_clock_is_drawn_hidden_and_persisted(h: Harness) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    now = datetime(2026, 12, 27, 19, 15, 2, tzinfo=UTC)
+    h.sup.wall = lambda: now
+    await h.boot()
+    await h.sup.refresh_clock(now)
+    assert h.backend.clock is None  # off by default
+    assert h.sup.status()["clock"]["mode"] == "off"
+
+    result = await h.sup.cmd_clock({"mode": "interval", "interval_minutes": 15, "duration_seconds": 10})
+    assert result["mode"] == "interval"
+    await h.sup.refresh_clock(now)
+    assert h.backend.clock is not None and "19:15" in h.backend.clock
+    await h.sup.refresh_clock(now + timedelta(seconds=20))
+    assert h.backend.clock is None  # outside the window
+
+    with pytest.raises(CommandError):
+        await h.sup.cmd_clock({"mode": "sometimes"})
+    assert h.sup.clock_settings.mode == "interval"
+
+    await h.sup.cmd_clock({"mode": "always", "position": "bottom-right"})
+    await h.sup.cmd_overlay("EmberOS setup: code 123 456")
+    await h.sup.refresh_clock(now)
+    assert h.backend.clock is not None and "\\an9" in h.backend.clock  # moved up for the caption
+
+    h.backend.crash()
+    await h.run_for(10)
+    assert h.backend.clock is None  # new process: nothing drawn yet
+    await h.sup.refresh_clock(now)
+    assert h.backend.clock is not None  # redrawn on the new process
+
+    await h.sup.cmd_stop()
+    await h.sup.tick()
+    await h.sup.refresh_clock(now)
+    assert h.backend.clock is None  # no clock over a stopped player
+
+    h.sup._flush_state(force=True)
+    assert h.store.load().clock == h.sup.clock_settings.to_json()

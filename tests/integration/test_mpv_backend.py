@@ -158,3 +158,29 @@ async def _wait(cond, timeout: float) -> None:  # type: ignore[no-untyped-def]
 
 def test_config_type() -> None:
     assert isinstance(Config(), Config)
+
+
+async def test_clock_layer_on_real_mpv(tmp_path: Path, tiny_video: Path) -> None:
+    from datetime import datetime
+
+    from emberos.clock import clock_ass, parse_clock
+
+    cfg = parse_config({"player": {"vo": "null", "hwdec": "no", "audio_device": "null"}})
+    sock = tmp_path / "mpv.sock"
+    args = build_mpv_args(
+        cfg.player, sock, volume=0, muted=True, drm_device=None, drm_connector=None, audio_device="null"
+    )
+    b = MpvBackend(args, sock)
+    await b.start()
+    try:
+        await b.load(MediaSpec(video=tiny_video, audio=None, video_audio=False, loop=True))
+        s = parse_clock({"mode": "always", "language": "he"})
+        await b.set_clock(lambda res_x: clock_ass(s, datetime.now().astimezone(), res_x))
+        assert await b.get("osd-level") == 1
+        await b.set_overlay("caption")
+        await b.set_overlay(None)
+        assert await b.get("osd-level") == 1  # the clock keeps the OSD on
+        await b.set_clock(None)
+        assert await b.get("osd-level") == 0
+    finally:
+        await b.terminate()

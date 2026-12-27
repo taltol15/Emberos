@@ -743,6 +743,7 @@ function systemView() {
   });
   root.append(
     h("h2", { text: t("device") }), deviceSection(),
+    h("h2", { text: t("clock_title") }), clockSection(),
     h("h2", { text: "Wi-Fi" }), wifiSection(),
     h("h2", { text: t("storage_title") }), storageSection(),
     h("h2", { text: t("backup_title") }), backupSection(),
@@ -751,6 +752,84 @@ function systemView() {
     h("section", { class: "card row" }, restart, logout),
     h("h2", { text: t("activity") }), h("section", { class: "card" }, log));
   return root;
+}
+
+// ------------------------------------------------------------------ on-screen clock
+
+function clockSection() {
+  const box = h("section", { class: "card" }, h("p", { class: "muted", text: t("loading") }));
+  let c = null;
+  const send = async (patch) => {
+    try { c = await api("PUT", "/player/clock", patch).then((r) => r.value); render(); } catch (e) { toast(errText(e), true); render(); }
+  };
+  const sendOpacity = debounce((v) => send({ opacity: v }), 300);
+  function seg(label, key, values, labelKey) {
+    const g = h("div", { class: "seg", role: "group", "aria-label": label });
+    values.forEach((v) => g.append(h("button", {
+      text: t(`${labelKey}_${v.replace("-", "_")}`), "aria-pressed": String(c[key] === v),
+      // turning the clock on picks the page language for the date; it can be changed below
+      onclick: () => send(key === "mode" && c.mode === "off" && v !== "off" ? { mode: v, language: currentLanguage() } : { [key]: v }),
+    })));
+    return g;
+  }
+  function select(key, values, fmt) {
+    const el = h("select", { onchange: (e) => send({ [key]: Number(e.target.value) }) },
+      values.map((v) => h("option", { value: String(v), text: fmt(v) })));
+    if (!values.includes(c[key])) el.prepend(h("option", { value: String(c[key]), text: fmt(c[key]) }));
+    el.value = String(c[key]);
+    return el;
+  }
+  function check(key, labelKey) {
+    return h("label", { class: "check" },
+      h("input", { type: "checkbox", checked: c[key], onchange: (e) => send({ [key]: e.target.checked }) }), t(labelKey));
+  }
+  function render() {
+    if (!c) return;
+    const kids = [
+      h("div", { class: "row" }, seg(t("clock_title"), "mode", ["off", "always", "interval"], "clock_mode")),
+      h("div", { class: "hint", text: t(`clock_mode_${c.mode}_hint`) }),
+    ];
+    if (c.mode === "interval") {
+      kids.push(
+        h("label", { text: t("clock_every") }),
+        select("interval_minutes", [5, 10, 15, 20, 30, 60, 120], (v) => t("clock_minutes", { n: v })),
+        h("label", { text: t("clock_for") }),
+        select("duration_seconds", [5, 10, 15, 30, 60, 120], (v) => t("clock_seconds", { n: v })),
+      );
+    }
+    if (c.mode !== "off") {
+      const opacity = h("input", { type: "range", min: "20", max: "100", step: "5", value: String(c.opacity), "aria-label": t("clock_opacity") });
+      const out = h("output", { text: `${c.opacity}%` });
+      opacity.addEventListener("input", () => { out.textContent = `${opacity.value}%`; sendOpacity(Number(opacity.value)); });
+      const lang = h("select", { onchange: (e) => send({ language: e.target.value }) },
+        h("option", { value: "en", text: "English" }), h("option", { value: "he", text: "עברית" }));
+      lang.value = c.language;
+      kids.push(
+        check("show_date", "clock_show_date"),
+        check("hour24", "clock_hour24"),
+        h("label", { text: t("clock_language") }), lang,
+        h("label", { text: t("clock_position") }),
+        h("div", { class: "row" }, seg(t("clock_position"), "position", ["top-left", "top-right", "bottom-left", "bottom-right"], "clock_pos")),
+        h("label", { text: t("clock_size") }),
+        h("div", { class: "row" }, seg(t("clock_size"), "size", ["small", "medium", "large"], "clock_size")),
+        h("div", { class: "volume" }, h("span", { class: "muted", text: t("clock_opacity") }), opacity, out),
+      );
+      if (c.mode === "always") kids.push(h("div", { class: "hint", text: t("clock_burnin_hint") }));
+    }
+    box.replaceChildren(...kids);
+  }
+  (async () => {
+    try {
+      const st = await api("GET", "/status");
+      if (!st.player || st.player.available === false || !st.player.clock) {
+        box.replaceChildren(h("p", { class: "muted", text: t("clock_unavailable") }));
+        return;
+      }
+      c = st.player.clock;
+      render();
+    } catch (e) { box.replaceChildren(h("p", { class: "error", text: errText(e) })); }
+  })();
+  return box;
 }
 
 // ------------------------------------------------------------------ device and Wi-Fi

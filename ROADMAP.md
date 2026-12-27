@@ -56,6 +56,21 @@ checks were not reported, so they stay "Not run" until each is confirmed.
 | P3-11 | Storage view and clean-up after an interrupted upload | Not run |
 | P3-12 | Playback stays smooth while a scene file is added (dropped frames in `emberctl status`) | Not run |
 
+## Feature checks after 0.1.0 (owner, on the Pi)
+
+| ID | Check | Status |
+|---|---|---|
+| C-01 | Clock "always": appears within a minute, follows the time zone set on the page, Hebrew date reads correctly | Not run |
+| C-02 | Clock "every 15 minutes for 15 seconds": appears at :00/:15/:30/:45 and hides again | Not run |
+| C-03 | Playback stays smooth with the clock shown (dropped frames in `emberctl status`) | Not run |
+
+## Ideas for later versions (not started)
+
+- Photos: turn a set of photos into a scene (slow zoom and crossfades, made once by the
+  import pipeline so playback stays hardware-decoded), and a playlist that alternates
+  scenes and photo albums.
+- Sleep timer and night dimming.
+
 ## Explicitly not in V1
 
 See docs/architecture/v1-scope.md.

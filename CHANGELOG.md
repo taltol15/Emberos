@@ -5,6 +5,14 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Clock on the screen: off, always, or for a few seconds every few minutes (aligned to the
+  wall clock). Date in English or Hebrew, 24- or 12-hour time, corner, size and opacity, set
+  on the System page or with `emberctl clock`. Drawn by the player as an OSD layer (no
+  re-encoding); in "always" mode it moves by a few pixels every minute against burn-in, and
+  it steps aside for the setup caption. Included in the settings backup (`player.clock`).
+- The installer and image add `fonts-dejavu-core` (Hebrew glyphs for the on-screen text).
+
 ## [0.1.0] - 2026-12-19
 
 First public preview (pre-release). Release notes: docs/releases/v0.1.0.md.

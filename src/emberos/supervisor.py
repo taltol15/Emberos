@@ -14,16 +14,19 @@ Owns the player backend and keeps the screen showing a scene:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import asdict
+from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
 from . import __version__
+from . import clock as wallclock
 from .config import VIDEO_FITS, Config
 from .display import Connector, cec, display_signature, select_output
 from .player.base import DropCounter, MediaSpec, PlaybackProbe, PlayerBackend, PlayerError
@@ -37,6 +40,12 @@ SAVE_DEBOUNCE = 2.0
 
 BackendFactory = Callable[[Connector | None, UserState], PlayerBackend]
 DisplayProbe = Callable[[], list[Connector]]
+
+
+def local_now() -> datetime:
+    """Local time; re-reads the time zone so a change made from the web page applies at once."""
+    time.tzset()
+    return datetime.now().astimezone()
 
 
 class PlayerState(StrEnum):
@@ -69,6 +78,7 @@ class Supervisor:
         *,
         clock: Callable[[], float] = time.monotonic,
         notify: Callable[[str], bool] | None = None,
+        wall: Callable[[], datetime] = local_now,
     ) -> None:
         self.cfg = cfg
         self.h = cfg.health
@@ -77,6 +87,7 @@ class Supervisor:
         self.backend_factory = backend_factory
         self.display_probe = display_probe
         self.clock = clock
+        self.wall = wall
         self.notify = notify or (lambda _msg: False)
 
         self.user = UserState(volume=cfg.audio.default_volume)
@@ -109,6 +120,9 @@ class Supervisor:
         self._wake = asyncio.Event()
         self._stopping = False
         self.overlay_text: str | None = None
+        self._clock_wake = asyncio.Event()
+        self._clock_drawn: Any = None  # what the clock layer shows now, None = nothing
+        self._clock_backend: PlayerBackend | None = None
         self.last_power_request: dict[str, Any] | None = None
 
     # -- helpers -----------------------------------------------------------
@@ -213,6 +227,7 @@ class Supervisor:
         self.library.refresh()
         self._event("start", f"EmberOS {__version__} supervisor started")
         first = True
+        clock_task = asyncio.create_task(self._clock_loop())
         try:
             while not self._stopping:
                 try:
@@ -234,12 +249,78 @@ class Supervisor:
                     pass
                 self._wake.clear()
         finally:
+            clock_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await clock_task
             self._flush_state(force=True)
             await self._kill()
 
     def request_stop(self) -> None:
         self._stopping = True
         self._wake.set()
+        self._clock_wake.set()
+
+    # -- on-screen clock ---------------------------------------------------
+
+    @property
+    def clock_settings(self) -> wallclock.ClockSettings:
+        if self.user.clock is None:
+            return wallclock.ClockSettings()
+        try:
+            return wallclock.parse_clock(self.user.clock)
+        except wallclock.ClockError:
+            return wallclock.ClockSettings()
+
+    async def _clock_loop(self) -> None:
+        while not self._stopping:
+            now = self.wall()
+            try:
+                await self.refresh_clock(now)
+            except Exception:
+                log.exception("cannot draw the clock")
+            wait = wallclock.seconds_until_change(self.clock_settings, now)
+            try:
+                await asyncio.wait_for(self._clock_wake.wait(), timeout=wait + 0.05)
+            except TimeoutError:
+                pass
+            self._clock_wake.clear()
+
+    async def refresh_clock(self, now: datetime | None = None) -> None:
+        """Draw, update or remove the clock layer so it matches the settings and the time."""
+        now = now or self.wall()
+        s = self.clock_settings
+        backend = self.backend
+        if backend is None or not backend.is_running():
+            self._clock_drawn, self._clock_backend = None, None
+            return
+        caption = bool(self.overlay_text)
+        show = self.state in (PlayerState.PLAYING, PlayerState.PAUSED) and wallclock.visible(s, now)
+        want: Any = (s, now.replace(second=0, microsecond=0), caption) if show else None
+        if backend is self._clock_backend and want == self._clock_drawn:
+            return
+        render = (lambda res_x: wallclock.clock_ass(s, now, res_x, caption_shown=caption)) if show else None
+        async with self._lock:
+            if self.backend is not backend:
+                return
+            try:
+                await backend.set_clock(render)
+            except PlayerError as exc:
+                log.warning("cannot draw the clock: %s", exc)
+                return
+        self._clock_drawn, self._clock_backend = want, backend
+
+    async def cmd_clock(self, raw: Any) -> dict[str, Any]:
+        """Return the clock settings; with an object, change them first (partial updates allowed)."""
+        if raw is not None:
+            try:
+                new = wallclock.parse_clock(raw, self.clock_settings)
+            except wallclock.ClockError as exc:
+                raise CommandError("invalid_argument", str(exc)) from exc
+            async with self._lock:
+                self.user.clock = new.to_json()
+                self._mark_dirty()
+            self._clock_wake.set()
+        return self.clock_settings.to_json()
 
     async def tick(self) -> None:
         now = self.clock()
@@ -361,6 +442,8 @@ class Supervisor:
                 await backend.set_overlay(self.overlay_text)
             except PlayerError as exc:
                 log.warning("cannot show overlay: %s", exc)
+        self._clock_backend = None  # redraw the clock after every load
+        self._clock_wake.set()
         if scene.synthetic:
             self.warnings.add("synthetic_test_scene")
         else:
@@ -505,6 +588,7 @@ class Supervisor:
         async with self._lock:
             self.overlay_text = text or None
             await self._with_backend(lambda b: b.set_overlay(self.overlay_text))
+        self._clock_wake.set()
         return self.overlay_text
 
     async def cmd_display(self, power: Any) -> dict[str, Any]:
@@ -599,6 +683,7 @@ class Supervisor:
                 "last_power_request": self.last_power_request,
             },
             "overlay": self.overlay_text,
+            "clock": self.clock_settings.to_json(),
             "health": {
                 "consecutive_failures": self.consecutive_failures,
                 "recent_failures": len(self.failures),

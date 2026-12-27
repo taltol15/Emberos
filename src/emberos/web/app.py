@@ -347,6 +347,8 @@ async def player_setting(request: web.Request) -> web.Response:
         result = await call_player(request, "mute", {"muted": data.get("muted")})
     elif what == "fit":
         result = await call_player(request, "fit", {"fit": data.get("fit")})
+    elif what == "clock":
+        result = await call_player(request, "clock", {"clock": data})
     else:
         raise ApiError(404, "not_found", "unknown setting")
     return web.json_response({"ok": True, "value": result})
@@ -928,6 +930,7 @@ async def settings_restore(request: web.Request) -> web.Response:
         ("volume", "volume", {"volume": plan.player.get("volume")}),
         ("muted", "mute", {"muted": plan.player.get("muted")}),
         ("fit", "fit", {"fit": plan.player.get("fit")}),
+        ("clock", "clock", {"clock": plan.player.get("clock")}),
     ]
     for key, cmd, args in player_cmds:
         if key not in plan.player:

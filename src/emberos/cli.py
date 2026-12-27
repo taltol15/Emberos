@@ -60,6 +60,10 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("mode", choices=["fit", "fill", "stretch"])
     s = sub.add_parser("scene")
     s.add_argument("id")
+    c = sub.add_parser("clock", help="show or change the on-screen clock")
+    c.add_argument("mode", nargs="?", choices=["off", "always", "interval"])
+    c.add_argument("--every", type=int, metavar="MIN", help="interval mode: minutes between appearances")
+    c.add_argument("--for", dest="duration", type=int, metavar="SEC", help="interval mode: seconds shown")
     ns = ap.parse_args(argv)
 
     args: dict[str, Any] = {}
@@ -71,6 +75,15 @@ def main(argv: list[str] | None = None) -> int:
         args = {"fit": ns.mode}
     elif ns.cmd == "scene":
         args = {"id": ns.id}
+    elif ns.cmd == "clock":
+        change: dict[str, Any] = {}
+        if ns.mode:
+            change["mode"] = ns.mode
+        if ns.every is not None:
+            change["interval_minutes"] = ns.every
+        if ns.duration is not None:
+            change["duration_seconds"] = ns.duration
+        args = {"clock": change or None}
 
     sock = Paths.from_env().control_socket
     try:
