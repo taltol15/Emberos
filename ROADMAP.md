@@ -60,7 +60,7 @@ checks were not reported, so they stay "Not run" until each is confirmed.
 
 | ID | Check | Status |
 |---|---|---|
-| C-01 | Clock "always": appears within a minute, follows the time zone set on the page, Hebrew date reads correctly | Not run |
+| C-01 | Clock "always": appears within a minute, follows the time zone set on the page, Hebrew date reads correctly | Partly observed: the owner's video of 2026-12-28 shows the clock in "always" mode on a Pi 4 with the correct local time (07:27, matching the recording time) and a correct Hebrew date; "within a minute" and a time zone change were not checked |
 | C-02 | Clock "every 15 minutes for 15 seconds": appears at :00/:15/:30/:45 and hides again | Not run |
 | C-03 | Playback stays smooth with the clock shown (dropped frames in `emberctl status`) | Not run |
 
