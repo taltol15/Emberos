@@ -33,10 +33,12 @@ class FakeHelper:
     def __init__(self) -> None:
         self.status: dict[str, Any] = WIFI_DOWN
         self.calls: list[str] = []
+        self.args: dict[str, Any] = {}
         self.fail_start = False
 
     async def __call__(self, cmd: str, args: dict[str, Any] | None) -> Any:
         self.calls.append(cmd)
+        self.args[cmd] = args
         if cmd == "wifi_status":
             return self.status
         if cmd == "wifi_scan":
@@ -45,7 +47,12 @@ class FakeHelper:
             if self.fail_start:
                 raise HelperFailed("no radio")
             self.status = HOTSPOT
-            return {"ssid": "EmberOS-Setup-0042", "password": "abcdefghjk", "address": "10.42.0.1"}
+            if args:
+                return {**args, "address": "10.42.0.1"}
+            n = self.calls.count("hotspot_start")
+            if n == 1:
+                return {"ssid": "EmberOS-Setup-0042", "password": "abcdefghjk", "address": "10.42.0.1"}
+            return {"ssid": f"EmberOS-Setup-005{n}", "password": f"mnpqrstuv{n}", "address": "10.42.0.1"}
         if cmd == "hotspot_stop":
             return {"stopped": True}
         raise AssertionError(cmd)
@@ -106,21 +113,59 @@ async def test_timeout_closes_and_does_not_reopen() -> None:
 
 
 async def test_switch_then_reopen_if_the_new_network_fails() -> None:
+    """No answer from the helper: after offline_after the same setup network opens again."""
     net, helper, clock = make()
     await net.step()
     clock[0] = 100
     await net.step()
     first = dict(net.active or {})
     net.switching("Home")
-    assert net.active is None and net.overlay() is None
-    helper.status = WIFI_DOWN  # wrong password: the device stays offline
+    assert net.active is None and net.overlay() == "Wi-Fi: joining Home..."
+    helper.status = {**WIFI_DOWN, "saved_wifi": 1}  # the device now knows a network
     clock[0] = 150
-    await net.step()
+    assert await net.step() == 5.0
     assert net.active is None  # waiting for the switch
     clock[0] = 200
     await net.step()
     assert net.active is not None and net.last_event == "opened"
-    assert first  # a new setup network with a new start time
+    assert net.active["password"] == first["password"]  # same network: the phone rejoins it
+    assert helper.args["hotspot_start"] == {"ssid": first["ssid"], "password": first["password"]}
+    text = net.overlay() or ""
+    assert text.startswith("Could not join Home") and first["password"] in text
+    assert helper.calls.count("hotspot_start") == 2
+
+
+async def test_failed_switch_with_a_saved_network_reopens_at_once() -> None:
+    """The reported bug: a wrong password left the device offline for 15 minutes."""
+    net, helper, clock = make()
+    await net.step()
+    clock[0] = 100
+    await net.step()
+    first = dict(net.active or {})
+    net.switching("Home")
+    helper.status = {**WIFI_DOWN, "saved_wifi": 1}
+    clock[0] = 140
+    net.switch_done(False, wrong_password=True)
+    assert net.overlay() is None
+    await net.step()
+    assert net.active is not None and net.active["ssid"] == first["ssid"]
+    assert net.public()["failed_ssid"] == "Home" and net.public()["failed_wrong_password"]
+    assert "(wrong password?)" in (net.overlay() or "")
+    # the second try works
+    net.switching("Home")
+    net.switch_done(True, address="http://emberos.local")
+    assert net.overlay() == "Wi-Fi connected: Home  open http://emberos.local"
+    helper.status = WIFI_UP
+    clock[0] = 150
+    await net.step()
+    assert net.active is None and net.failed is None and net.previous is None
+    clock[0] = 140 + 179  # the message was set when the helper answered (t=140)
+    assert net.overlay() is not None
+    clock[0] = 140 + 181
+    assert net.overlay() is None
+    for t in range(400, 3000, 30):  # stays closed while online
+        clock[0] = t
+        await net.step()
     assert helper.calls.count("hotspot_start") == 2
 
 
@@ -134,6 +179,7 @@ async def test_switch_succeeds() -> None:
     clock[0] = 120
     await net.step()
     assert net.active is None and net.switching_to is None
+    assert net.overlay() == "Wi-Fi connected: Home"
     assert helper.calls.count("hotspot_start") == 1
 
 

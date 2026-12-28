@@ -108,7 +108,20 @@ def test_wifi_connect_keeps_password_out_of_argv(tmp_path: Path) -> None:
 def test_wifi_connect_failure_reported(tmp_path: Path) -> None:
     h = make(tmp_path, FakeRun({"connection up": (4, "Error: Connection activation failed: Secrets were required")}))
     r = h.wifi_connect({"ssid": "Home", "password": "wrong-password"})
-    assert r["connected"] is False and "Secrets" in r["message"]
+    assert r["connected"] is False and "Secrets" in r["message"] and r["wrong_password"] is True
+    # a profile that does not work is not kept (NetworkManager would keep trying it)
+    assert list(h.nm_dir.glob("*.nmconnection")) == []
+
+
+def test_wifi_connect_failure_restores_the_previous_profile(tmp_path: Path) -> None:
+    run = FakeRun()
+    h = make(tmp_path, run)
+    assert h.wifi_connect({"ssid": "Home", "password": "right-password"})["connected"]
+    path = h.nm_dir / f"{H.con_id_for('Home')}.nmconnection"
+    good = path.read_text()
+    run.outputs["connection up"] = (4, "Error: Connection activation failed: Secrets were required")
+    assert h.wifi_connect({"ssid": "Home", "password": "typo-password"})["connected"] is False
+    assert path.read_text() == good and stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
 def test_scan_parsing() -> None:
@@ -142,6 +155,16 @@ def test_hotspot(tmp_path: Path) -> None:
     assert "interface-name=wlan0" in text and "method=shared" in text
     h.hotspot_stop()
     assert not key.exists()
+    # reopening after a failed switch keeps the same name and password
+    again = h.hotspot_start({"ssid": r["ssid"], "password": r["password"]})
+    assert (again["ssid"], again["password"]) == (r["ssid"], r["password"])
+    for bad in (
+        {"ssid": "Home", "password": r["password"]},
+        {"ssid": r["ssid"], "password": "x\nmode=infra"},
+        {"ssid": r["ssid"], "password": "abcdefghil"},
+    ):
+        other = h.hotspot_start(bad)  # anything else: a fresh network
+        assert other["ssid"] != bad["ssid"] or other["password"] != bad["password"]
     run2 = FakeRun({"device status": (0, "eth0:ethernet:connected:Wired")})
     with pytest.raises(H.HelperError):
         make(tmp_path / "b", run2).hotspot_start()

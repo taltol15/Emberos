@@ -8,6 +8,11 @@ phone, picks the home Wi-Fi on the System page, and the device switches over.
 
 The setup network closes as soon as the device is online (Wi-Fi or Ethernet).
 
+After the owner picks a network, the TV says that the device is joining it, then either that
+it is connected (with the address of this page) or, if joining failed (usually a wrong
+password), the setup network opens again at once with the same name and password and the TV
+says what went wrong, so the phone can rejoin and try again.
+
 - A device without any saved Wi-Fi network (first start): it opens after ``offline_after``
   seconds and closes after ``max_open`` seconds; it then stays closed until the web service
   restarts (normally: the device is restarted), so it is never left open unattended.
@@ -19,6 +24,7 @@ The setup network closes as soon as the device is online (Wi-Fi or Ethernet).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
@@ -28,6 +34,8 @@ from typing import Any
 log = logging.getLogger("emberos.web.setup")
 
 HOTSPOT_CON = "emberos-setup"
+NOTICE_SECONDS = 180.0  # "connected" message on the TV
+SWITCH_NOTICE_SECONDS = 120.0  # "joining ..." message, if no result comes
 Call = Callable[[str, dict[str, Any] | None], Awaitable[Any]]
 
 
@@ -52,6 +60,22 @@ class SetupNetwork:
     switching_to: str | None = None
     last_event: str | None = None
     known: bool = False  # the device has a saved Wi-Fi network
+    failed: dict[str, Any] | None = None  # last failed switch: ssid, wrong_password
+    notice: str | None = None  # short message for the TV while switching or after success
+    notice_until: float = 0.0
+    previous: dict[str, str] | None = None  # the setup network to reopen after a failed switch
+    _wake: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
+
+    def wake(self) -> None:
+        self._wake.set()
+
+    async def sleep(self, delay: float) -> None:
+        """Wait until the next check, or until something asks for one sooner."""
+        try:
+            await asyncio.wait_for(self._wake.wait(), timeout=delay)
+        except TimeoutError:
+            pass
+        self._wake.clear()
 
     async def _status(self) -> dict[str, Any] | None:
         try:
@@ -90,11 +114,17 @@ class SetupNetwork:
             return 300.0  # no helper, no NetworkManager or no Wi-Fi adapter
         if self.online(status):
             self.offline_since = None
+            self.failed = None
+            self.previous = None
+            if self.switching_to is not None and not (self.notice or "").startswith("Wi-Fi connected"):
+                self.notice, self.notice_until = f"Wi-Fi connected: {self.switching_to}", now + NOTICE_SECONDS
             self.switching_to = None
             if self.active is not None:
                 await self.stop("connected")
             return 30.0
         await self._offline(now, status)
+        if self.switching_to is not None:
+            return 5.0
         return 300.0 if self.expired and self.active is None else 10.0
 
     async def _offline(self, now: float, status: dict[str, Any]) -> None:
@@ -113,8 +143,12 @@ class SetupNetwork:
             if self.offline_since is None or now - self.offline_since < self.offline_after:
                 self.offline_since = self.offline_since or now
                 return
+            # no result from the helper and still offline: treat it as a failed switch
+            self.failed = {"ssid": self.switching_to, "wrong_password": False}
             self.switching_to = None
             self.last_event = "switch_failed"
+            self.notice = None
+            self.offline_since = now - max(self.offline_after, self.known_offline_after)
         if self.expired:
             return
         if self.offline_since is None:
@@ -130,13 +164,14 @@ class SetupNetwork:
         except HelperFailed:
             pass
         try:
-            info = await self.call("hotspot_start", None)
+            info = await self.call("hotspot_start", self.previous)
         except HelperFailed as exc:
             log.warning("could not open the setup network: %s", exc)
             self.offline_since = now  # try again later
             return
         if isinstance(info, dict) and {"ssid", "password", "address"} <= set(info):
             self.active = {k: str(info[k]) for k in ("ssid", "password", "address")}
+            self.previous = None
             self.known = known
             self.started = now
             self.last_event = "opened"
@@ -144,15 +179,48 @@ class SetupNetwork:
 
     def switching(self, ssid: str) -> None:
         """The owner chose a network; the helper closes the setup network and joins it."""
+        if self.active is not None:
+            self.previous = {"ssid": self.active["ssid"], "password": self.active["password"]}
         self.active = None
+        self.failed = None
         self.switching_to = ssid
         self.offline_since = self.clock()
+        self.notice, self.notice_until = f"Wi-Fi: joining {ssid}...", self.clock() + SWITCH_NOTICE_SECONDS
+
+    def switch_done(self, ok: bool, *, wrong_password: bool = False, address: str | None = None) -> None:
+        """Result of the helper's attempt to join the chosen network."""
+        ssid = self.switching_to
+        if ssid is None:
+            return
+        now = self.clock()
+        if ok:
+            self.last_event = "switched"
+            text = f"Wi-Fi connected: {ssid}"
+            if address:
+                text += f"  open {address}"
+            self.notice, self.notice_until = text, now + NOTICE_SECONDS
+            return
+        # reopen the setup network at the next check, with the same name and password
+        log.info("could not join %s; reopening the setup network", ssid)
+        self.switching_to = None
+        self.last_event = "switch_failed"
+        self.failed = {"ssid": ssid, "wrong_password": wrong_password}
+        self.notice = None
+        self.expired = False
+        self.offline_since = now - max(self.offline_after, self.known_offline_after)
 
     def overlay(self) -> str | None:
         if self.active is None:
+            if self.notice and self.clock() < self.notice_until:
+                return self.notice
+            self.notice = None
             return None
         a = self.active
-        return f"Wi-Fi setup: join {a['ssid']}  password {a['password']}  then open http://{a['address']}"
+        text = f"Wi-Fi setup: join {a['ssid']}  password {a['password']}  then open http://{a['address']}"
+        if self.failed:
+            why = "wrong password?" if self.failed.get("wrong_password") else "try again"
+            text = f"Could not join {self.failed['ssid']} ({why})\n" + text
+        return text
 
     def public(self) -> dict[str, Any]:
         return {
@@ -161,4 +229,6 @@ class SetupNetwork:
             "switching_to": self.switching_to,
             "expired": self.expired,
             "last_event": self.last_event,
+            "failed_ssid": self.failed["ssid"] if self.failed else None,
+            "failed_wrong_password": bool(self.failed and self.failed.get("wrong_password")),
         }

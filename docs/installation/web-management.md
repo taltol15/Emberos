@@ -46,8 +46,11 @@ If the device has been offline for 90 seconds and has Wi-Fi, it opens a setup ne
 `EmberOS-Setup-NNNN` with a new random WPA2 password and shows both on the TV, with the
 address `http://10.42.0.1`. Join it with a phone, open the address, set the page password
 (the code is also on the TV), then pick your home Wi-Fi on the System page. The device
-switches to it; reconnect the phone to your Wi-Fi and open `http://<name>.local`. If the
-password was wrong, the setup network reopens about two minutes later with a new password.
+switches to it, and the TV shows "Wi-Fi: joining ..." and then "Wi-Fi connected: ... open
+http://<name>.local" for three minutes; reconnect the phone to your Wi-Fi and open that
+address. If joining fails (usually a wrong password), the TV says so and the same setup
+network, with the same password, opens again right away: rejoin it and try again. A profile
+that failed is not kept, so NetworkManager does not keep retrying a wrong password.
 
 The setup network closes as soon as the device is online (Wi-Fi or Ethernet) and after 30
 minutes at the latest; after that time-out it opens again only after a restart.

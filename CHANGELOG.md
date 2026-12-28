@@ -5,6 +5,15 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- Setup Wi-Fi: when joining the home Wi-Fi from the setup network failed (for example a
+  wrong password), the caption disappeared from the TV as if it had worked, the device stayed
+  offline and the setup network came back only about 15 minutes later with a new password
+  (the result of the join was never checked). Now the TV shows "joining", then "connected"
+  with the page address, or why it failed; after a failure the same setup network (same name
+  and password) opens again at once, and the Wi-Fi profile that failed is removed (or the
+  previously saved one restored) so NetworkManager does not keep retrying it.
+
 ## [0.2.0] - 2026-12-28
 
 First published preview (pre-release); 0.1.0 was prepared but never published.

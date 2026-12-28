@@ -562,6 +562,29 @@ async def test_wifi_from_the_setup_network(tmp_path: Path) -> None:
             assert not any("secret-pass-1" in c for c in calls)
             st, data = await env.req("GET", "/device")
             assert data["setup_wifi"]["switching_to"] == "Home"
+            for _ in range(100):  # the result reaches the TV
+                if (net.notice or "").startswith("Wi-Fi connected"):
+                    break
+                await asyncio.sleep(0.02)
+            assert net.notice == "Wi-Fi connected: Home  open http://" + data["hostname"] + ".local", net.notice
+            assert overlay_text(env.state) == net.notice
+
+            # a wrong password: the TV says so and the same setup network comes back at once
+            net.active = {"ssid": "EmberOS-Setup-0042", "password": "abcdefghjk", "address": "10.42.0.1"}
+            run.outputs[f"connection up id {H.con_id_for('Home')}"] = (
+                4,
+                "Error: Connection activation failed: Secrets were required",
+            )
+            st, data = await env.req("POST", "/wifi/connect", {"ssid": "Home", "password": "typo-pass-1"})
+            assert st == 202
+            for _ in range(100):
+                if net.failed:
+                    break
+                await asyncio.sleep(0.02)
+            assert net.failed == {"ssid": "Home", "wrong_password": True}
+            assert net.previous == {"ssid": "EmberOS-Setup-0042", "password": "abcdefghjk"}
+            st, data = await env.req("GET", "/device")
+            assert data["setup_wifi"]["failed_ssid"] == "Home" and data["setup_wifi"]["failed_wrong_password"]
         finally:
             task.cancel()
 

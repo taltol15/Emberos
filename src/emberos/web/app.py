@@ -854,8 +854,17 @@ async def wifi_connect(request: web.Request) -> web.Response:
         s.db.audit("wifi_connect", f"{ssid:.32} (from the setup network)")
 
         async def switch() -> None:
-            with contextlib.suppress(ApiError):
-                await call_helper(request, "wifi_connect", {"ssid": ssid, "password": psk})
+            try:
+                r = await call_helper(request, "wifi_connect", {"ssid": ssid, "password": psk})
+            except ApiError as exc:
+                r = {"connected": False, "message": exc.message}
+            ok = isinstance(r, dict) and r.get("connected") is True
+            wrong = isinstance(r, dict) and r.get("wrong_password") is True
+            setup.switch_done(ok, wrong_password=wrong, address=f"http://{tls.current_hostname()}.local")
+            s.db.audit("wifi_switch", f"{ssid:.32} ok={ok}{' wrong_password' if wrong else ''}")
+            await refresh_overlay(s)
+            if not ok:
+                setup.wake()
 
         task = asyncio.get_running_loop().create_task(switch())
         _BACKGROUND.add(task)
@@ -1185,19 +1194,20 @@ async def setup_network_loop(state: WebState) -> None:
     if net is None:
         return
     while True:
-        before = net.overlay()
+        was_active = net.active is not None
         delay = 10.0
         try:
             delay = await net.step()
         except Exception:  # keep the loop alive; the next step retries
             log.exception("setup network check failed")
-        if net.overlay() != before:
+        if (net.active is not None) != was_active:
             if net.active is not None:
                 state.db.audit("setup_wifi_opened", net.active["ssid"])
             elif net.last_event:
                 state.db.audit("setup_wifi_closed", net.last_event)
+        if overlay_text(state) != state.overlay_shown:
             await refresh_overlay(state)
-        await asyncio.sleep(delay)
+        await net.sleep(min(delay, 10.0) if net.notice else delay)
 
 
 async def background(state: WebState) -> None:

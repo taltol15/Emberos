@@ -1001,6 +1001,9 @@ function wifiSection() {
       status.textContent = lines.join(" · ") + (w.hotspot ? ` · ${t("hotspot_on")}` : "");
       const setup = dev.setup_wifi;
       setupNote.hidden = !(setup && setup.active);
+      setupNote.textContent = setup && setup.active && setup.failed_ssid
+        ? `${t(setup.failed_wrong_password ? "setup_wifi_failed_password" : "setup_wifi_failed", { ssid: setup.failed_ssid })} ${t("setup_wifi_active")}`
+        : t("setup_wifi_active");
       if (setup && setup.active) scan();
       return true;
     } catch (e) { status.textContent = errText(e); return false; }

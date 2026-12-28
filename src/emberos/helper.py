@@ -43,6 +43,7 @@ IDLE_EXIT_S = 60.0
 CMD_TIMEOUT = 40.0
 POWER_COOLDOWN_S = 60.0
 ALLOWED_USERS = ("emberos-web",)
+HOTSPOT_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
 HOTSPOT_CON = "emberos-setup"
 HOTSPOT_ADDRESS = "10.42.0.1"
 WIFI_CON_PREFIX = "emberos-wifi-"
@@ -320,6 +321,7 @@ class Helper:
         con_id = con_id_for(ssid)
         self.nm_dir.mkdir(parents=True, exist_ok=True)
         path = self.nm_dir / f"{con_id}.nmconnection"
+        previous = path.read_bytes() if path.exists() else None
         fd = os.open(path.with_suffix(".tmp"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as fh:
             fh.write(wifi_keyfile(con_id, ssid, psk))
@@ -329,7 +331,17 @@ class Helper:
             self.hotspot_stop()
         rc, out = self.run(["nmcli", "--wait", "30", "connection", "up", "id", con_id], 45.0)
         if rc != 0:
-            return {"connected": False, "message": out[-300:]}
+            # Do not keep a profile that does not work (usually a wrong password): NetworkManager
+            # would keep trying it. Put back what was saved before, if anything.
+            if previous is None:
+                path.unlink(missing_ok=True)
+            else:
+                fd = os.open(path.with_suffix(".tmp"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "wb") as fb:
+                    fb.write(previous)
+                path.with_suffix(".tmp").replace(path)
+            self.run(["nmcli", "connection", "reload"], CMD_TIMEOUT)
+            return {"connected": False, "message": out[-300:], "wrong_password": "secrets" in out.lower()}
         return {"connected": True}
 
     def wifi_forget(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -339,15 +351,28 @@ class Helper:
         (self.nm_dir / f"{con_id}.nmconnection").unlink(missing_ok=True)
         return {"forgotten": ssid}
 
-    def hotspot_start(self) -> dict[str, Any]:
+    def hotspot_start(self, args: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Open the setup network. ``args`` may name the previous setup network to reopen it
+        with the same name and password (after a failed switch), so the phone rejoins it."""
+        args = args or {}
+        reuse_ssid, reuse_pw = args.get("ssid"), args.get("password")
+        reuse = (
+            isinstance(reuse_ssid, str)
+            and isinstance(reuse_pw, str)
+            and re.fullmatch(r"EmberOS-Setup-[0-9]{4}", reuse_ssid) is not None
+            and re.fullmatch(r"[a-hjkmnp-z2-9]{10}", reuse_pw) is not None
+        )
         status = self.wifi_status()
         wifi = next((d for d in status["devices"] if d["type"] == "wifi"), None)
         if wifi is None:
             raise HelperError("unsupported", "no Wi-Fi device")
         if not re.match(r"^[A-Za-z0-9_.-]{1,15}$", wifi["device"]):
             raise HelperError("failed", "unexpected Wi-Fi device name")
-        ssid = f"EmberOS-Setup-{secrets.randbelow(10000):04d}"
-        password = "".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(10))
+        if reuse:
+            ssid, password = str(reuse_ssid), str(reuse_pw)
+        else:
+            ssid = f"EmberOS-Setup-{secrets.randbelow(10000):04d}"
+            password = "".join(secrets.choice(HOTSPOT_ALPHABET) for _ in range(10))
         self.run(["nmcli", "connection", "delete", "id", HOTSPOT_CON], CMD_TIMEOUT)
         # the password goes into a root-only keyfile, never onto a command line
         self.nm_dir.mkdir(parents=True, exist_ok=True)
@@ -383,7 +408,7 @@ class Helper:
             "wifi_scan": self.wifi_scan,
             "wifi_connect": lambda: self.wifi_connect(args),
             "wifi_forget": lambda: self.wifi_forget(args),
-            "hotspot_start": self.hotspot_start,
+            "hotspot_start": lambda: self.hotspot_start(args),
             "hotspot_stop": self.hotspot_stop,
         }
         fn = table.get(cmd)
