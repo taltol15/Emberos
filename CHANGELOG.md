@@ -5,6 +5,14 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Home Assistant: EmberOS can connect to an MQTT broker on the home network and appears in
+  Home Assistant by itself (MQTT discovery) with fire on/off, scene, volume, mute, clock
+  mode, TV screen (over HDMI-CEC) and a status sensor. Off by default; set up on the
+  System page or with `PUT /api/v1/homeassistant`. Control from outside the home goes
+  through Home Assistant's own remote access; EmberOS opens nothing to the internet. Uses a
+  small built-in MQTT client (ADR-0012). See docs/installation/home-assistant.md.
+
 ### Fixed
 - Setup Wi-Fi: when joining the home Wi-Fi from the setup network failed (for example a
   wrong password), the caption disappeared from the TV as if it had worked, the device stayed

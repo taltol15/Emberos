@@ -36,7 +36,7 @@ from ..scenes.library import SceneLibrary
 from ..scenes.manifest import AUDIO_EXTS, CATEGORIES, VIDEO_EXTS, ManifestError, ensure_inside, load_scene
 from ..systemd import notify
 from ..tools import import_scene
-from . import auth, backup, provisioning, scheduler, storage, tls
+from . import auth, backup, homeassistant, provisioning, scheduler, storage, tls
 from .db import Database
 from .jobs import ImportManager
 from .player import PlayerClient, PlayerCommandError, PlayerUnavailable
@@ -81,6 +81,7 @@ class WebState:
     tls: tls.TlsManager | None = None
     tls_error: str | None = None
     setup_net: provisioning.SetupNetwork | None = None
+    ha: homeassistant.Bridge | None = None
 
     @property
     def setup_required(self) -> bool:
@@ -888,6 +889,35 @@ async def wifi_forget(request: web.Request) -> web.Response:
 # ---------------------------------------------------------------- static UI
 
 
+# ---------------------------------------------------------------- Home Assistant
+
+
+def ha_settings(state: WebState) -> homeassistant.HaSettings:
+    return homeassistant.load_settings(state.db.get_setting(homeassistant.SETTING_KEY))
+
+
+async def ha_get(request: web.Request) -> web.Response:
+    s = st(request)
+    status = s.ha.status() if s.ha else {"connected": False, "error": None, "since": None}
+    return web.json_response({**ha_settings(s).public(), "status": status})
+
+
+async def ha_put(request: web.Request) -> web.Response:
+    s = st(request)
+    data = await json_body(request)
+    current = ha_settings(s)
+    try:
+        new = homeassistant.parse_settings(data, current)
+    except homeassistant.SettingsError as exc:
+        raise ApiError(400, "invalid_argument", str(exc)) from exc
+    s.db.set_setting(homeassistant.SETTING_KEY, homeassistant.stored(new))
+    if new.enabled != current.enabled or new.host != current.host:
+        s.db.audit("homeassistant", f"{'on' if new.enabled else 'off'} {new.host:.64}")
+    if s.ha is not None:
+        s.ha.reconfigure()
+    return web.json_response({**new.public(), "status": s.ha.status() if s.ha else None})
+
+
 async def index(request: web.Request) -> web.StreamResponse:
     return web.FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
@@ -1103,6 +1133,8 @@ def create_app(state: WebState) -> web.Application:
     r.add_get("/api/v1/wifi/scan", wifi_scan)
     r.add_post("/api/v1/wifi/connect", wifi_connect)
     r.add_post("/api/v1/wifi/forget", wifi_forget)
+    r.add_get("/api/v1/homeassistant", ha_get)
+    r.add_put("/api/v1/homeassistant", ha_put)
     return app
 
 
@@ -1145,6 +1177,13 @@ def build_state(cfg: Config, paths: Paths) -> WebState:
         call=player.call,
         state_get=lambda: db.get_setting("schedule_state", {}),
         state_set=lambda v: db.set_setting("schedule_state", v),
+    )
+    state.ha = homeassistant.Bridge(
+        load=lambda: ha_settings(state),
+        player=player.call,
+        device_name=tls.current_hostname,
+        config_url=lambda: f"http://{tls.current_hostname()}.local",
+        max_volume=cfg.audio.max_volume,
     )
     write_pairing_file(state)
     return state
@@ -1262,6 +1301,8 @@ async def serve(cfg: Config, paths: Paths) -> None:
         asyncio.create_task(background(state), name="overlay"),
         asyncio.create_task(setup_network_loop(state), name="setup-wifi"),
     ]
+    if state.ha is not None:
+        tasks.append(asyncio.create_task(state.ha.run(), name="homeassistant"))
     if state.scheduler is not None:
         tasks.append(asyncio.create_task(state.scheduler.run(), name="scheduler"))
     stop = asyncio.Event()

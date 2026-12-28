@@ -29,6 +29,8 @@ on your home network. No cloud, no account, no ads, no telemetry.
   English or Hebrew; moves slightly so it does not burn into OLED or plasma screens.
 - **First start without a network**: a temporary setup Wi-Fi network, with its password shown
   on the TV.
+- **Home Assistant** (optional): the device appears in Home Assistant by itself (MQTT), for
+  automations and control from outside the home through Home Assistant.
 - **HTTPS** with a certificate unique to each device.
 - **Share scenes** as `.emberscene` files; settings backup and restore; storage view.
 - **Private by design**: works only on the local network, no default password (first setup
@@ -116,6 +118,7 @@ have their own licenses, so read them before you use a clip.
 | Topic | Document |
 |---|---|
 | Web page (setup, HTTPS, Wi-Fi setup, backup) | [docs/installation/web-management.md](docs/installation/web-management.md) |
+| Home Assistant | [docs/installation/home-assistant.md](docs/installation/home-assistant.md) |
 | Install on Raspberry Pi OS | [docs/installation/install-on-raspberry-pi-os.md](docs/installation/install-on-raspberry-pi-os.md) |
 | Install on a PC (experimental) | [docs/installation/install-on-debian-pc.md](docs/installation/install-on-debian-pc.md) |
 | Architecture | [docs/architecture/architecture.md](docs/architecture/architecture.md) |

@@ -745,6 +745,7 @@ function systemView() {
     h("h2", { text: t("device") }), deviceSection(),
     h("h2", { text: t("clock_title") }), clockSection(),
     h("h2", { text: "Wi-Fi" }), wifiSection(),
+    h("h2", { text: "Home Assistant" }), haSection(),
     h("h2", { text: t("storage_title") }), storageSection(),
     h("h2", { text: t("backup_title") }), backupSection(),
     h("h2", { text: t("security") }), httpsSection(), h("section", { class: "card" }, form),
@@ -752,6 +753,59 @@ function systemView() {
     h("section", { class: "card row" }, restart, logout),
     h("h2", { text: t("activity") }), h("section", { class: "card" }, log));
   return root;
+}
+
+// ------------------------------------------------------------------ Home Assistant
+
+function haSection() {
+  const box = h("section", { class: "card" }, h("p", { class: "muted", text: t("loading") }));
+  let timers = [];
+  function statusLine(d) {
+    if (!d.enabled) return h("p", { class: "muted", text: t("ha_off") });
+    if (d.status && d.status.connected) return h("p", { class: "ok", text: t("ha_connected") });
+    if (d.status && d.status.error) return h("p", { class: "error", text: t("ha_error", { error: d.status.error }) });
+    return h("p", { class: "muted", text: t("ha_connecting") });
+  }
+  function render(d) {
+    const enabled = h("input", { type: "checkbox", checked: d.enabled });
+    const host = h("input", { type: "text", value: d.host, maxlength: "253", placeholder: "homeassistant.local", autocapitalize: "off", spellcheck: "false" });
+    const port = h("input", { type: "number", value: String(d.port), min: "1", max: "65535" });
+    const user = h("input", { type: "text", value: d.username, maxlength: "128", autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
+    const pw = h("input", { type: "password", maxlength: "256", autocomplete: "new-password", placeholder: d.password_set ? t("ha_password_kept") : "" });
+    const err = h("div", { class: "error" });
+    const status = statusLine(d);
+    const form = h("form", {
+      onsubmit: async (ev) => {
+        ev.preventDefault();
+        err.textContent = "";
+        const body = { enabled: enabled.checked, host: host.value.trim(), port: Number(port.value), username: user.value };
+        if (pw.value) body.password = pw.value;
+        try {
+          const r = await api("PUT", "/homeassistant", body);
+          toast(t("saved"));
+          render(r);
+          timers.forEach(clearTimeout);
+          timers = [2000, 5000, 12000].map((ms) => setTimeout(load, ms));  // show the connection result
+        } catch (e) { err.textContent = errText(e); }
+      },
+    },
+    h("p", { class: "hint", text: t("ha_intro") }),
+    h("label", { class: "check" }, enabled, t("ha_enable")),
+    h("label", { text: t("ha_host") }), host,
+    h("label", { text: t("ha_port") }), port,
+    h("label", { text: t("ha_username") }), user,
+    h("label", { text: t("ha_password") }), pw,
+    err,
+    h("div", { class: "row" }, h("button", { class: "primary", type: "submit", text: t("save") })),
+    status,
+    h("p", { class: "hint", text: t("ha_remote_hint") }));
+    box.replaceChildren(form);
+  }
+  async function load() {
+    try { render(await api("GET", "/homeassistant")); } catch (e) { box.replaceChildren(h("p", { class: "error", text: errText(e) })); }
+  }
+  load();
+  return box;
 }
 
 // ------------------------------------------------------------------ on-screen clock

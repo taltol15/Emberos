@@ -90,7 +90,8 @@ async def test_setup_flow_and_auth_required(tmp_path: Path) -> None:
         pairing_file = env.paths.web_runtime_dir / "pairing-code"
         assert stat.S_IMODE(pairing_file.stat().st_mode) == 0o600
         assert pairing_file.read_text().strip() == env.state.pairing.display  # type: ignore[union-attr]
-        for method, path in [("GET", "/status"), ("GET", "/scenes"), ("POST", "/player/stop"), ("GET", "/system")]:
+        for method, path in [("GET", "/status"), ("GET", "/scenes"), ("POST", "/player/stop"), ("GET", "/system"),
+                             ("GET", "/homeassistant"), ("PUT", "/homeassistant")]:  # fmt: skip
             st, data = await env.req(method, path)
             assert st == 401, (method, path)
         st, data = await env.req("POST", "/auth/login", {"password": "whatever1"})
@@ -604,3 +605,27 @@ async def test_storage_view_and_cleanup(tmp_path: Path) -> None:
         st, data = await env.req("POST", "/storage/cleanup")
         assert st == 200 and data["removed"] == 2
         assert (env.paths.user_scenes_dir / "rain").exists()
+
+
+async def test_homeassistant_settings(tmp_path: Path) -> None:
+    async with web_env(tmp_path) as env:
+        await env.setup()
+        st, data = await env.req("GET", "/homeassistant")
+        assert st == 200 and data["enabled"] is False and data["password_set"] is False
+        assert data["status"]["connected"] is False
+        body = {"enabled": True, "host": "192.168.0.20", "username": "ember", "password": "broker-secret"}
+        st, data = await env.req("PUT", "/homeassistant", body)
+        assert st == 200 and data["password_set"] and "password" not in data
+        st, data = await env.req("GET", "/homeassistant")
+        assert data["host"] == "192.168.0.20" and data["node_id"].startswith("emberos_")
+        assert "broker-secret" not in json.dumps(data)
+        node = data["node_id"]
+        st, data = await env.req("PUT", "/homeassistant", {"port": 1884})  # password kept
+        assert st == 200 and data["password_set"] and data["node_id"] == node
+        for bad in ({"host": "http://x"}, {"port": 99999}, {"enabled": True, "host": ""}, {"extra": 1}):
+            st, data = await env.req("PUT", "/homeassistant", bad)
+            assert st == 400 and data["error"]["code"] == "invalid_argument", bad
+        # the broker password never goes into a settings backup
+        st, data = await env.req("GET", "/settings/backup")
+        assert st == 200 and "broker-secret" not in json.dumps(data)
+        assert any(e["event"] == "homeassistant" for e in env.state.db.audit_log())

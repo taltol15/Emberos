@@ -21,6 +21,8 @@ get `421`.
 | POST | `/player/{play,pause,stop,restart}` | yes | playback control |
 | PUT | `/player/volume` `/player/mute` `/player/fit` | yes | `{volume: 0-100}`, `{muted: true/false/"toggle"}`, `{fit: "fit"/"fill"/"stretch"}` |
 | PUT | `/player/clock` | yes | on-screen clock, full or partial: `{mode: "off"/"always"/"interval", interval_minutes: 1-720, duration_seconds: 3-600 (shorter than the interval), show_date, hour24, language: "en"/"he", position: "top-left"/"top-right"/"bottom-left"/"bottom-right", size: "small"/"medium"/"large", opacity: 20-100}`; unknown keys are refused; returns the full settings as `value`. Current settings: `player.clock` in `/status` |
+| GET | `/homeassistant` | yes | Home Assistant bridge: `{enabled, host, port, username, password_set, discovery_prefix, node_id, status: {connected, error, since}}`; the broker password is never returned |
+| PUT | `/homeassistant` | yes | change it, full or partial: `{enabled, host (name or IP, local network), port 1-65535, username, password (left out: keep the saved one; "": clear it), discovery_prefix}`; unknown keys are refused |
 | POST | `/display/{on,standby}` | yes | TV power through HDMI-CEC; returns `{supported, sent, message}` |
 | GET | `/scenes` | yes | scene library (built-in and user) and invalid scenes |
 | GET | `/scenes/{id}/preview` | yes | preview image |
