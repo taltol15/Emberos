@@ -123,6 +123,10 @@ class Supervisor:
         self._clock_wake = asyncio.Event()
         self._clock_drawn: Any = None  # what the clock layer shows now, None = nothing
         self._clock_backend: PlayerBackend | None = None
+        self._clock_render: Callable[[float], Callable[[int], str]] | None = None  # current drawing, by fade
+        self._clock_position: str | None = None
+        self.fade_step = 0.08  # seconds between the steps of a fade
+        self.weather: wallclock.Weather | None = None  # from Home Assistant
         self.last_power_request: dict[str, Any] | None = None
 
     # -- helpers -----------------------------------------------------------
@@ -286,28 +290,78 @@ class Supervisor:
             self._clock_wake.clear()
 
     async def refresh_clock(self, now: datetime | None = None) -> None:
-        """Draw, update or remove the clock layer so it matches the settings and the time."""
+        """Draw, update or remove the info layer so it matches the settings and the time."""
         now = now or self.wall()
         s = self.clock_settings
         backend = self.backend
         if backend is None or not backend.is_running():
-            self._clock_drawn, self._clock_backend = None, None
+            self._clock_drawn, self._clock_backend, self._clock_render, self._clock_position = None, None, None, None
             return
         caption = bool(self.overlay_text)
-        show = self.state in (PlayerState.PLAYING, PlayerState.PAUSED) and wallclock.visible(s, now)
-        want: Any = (s, now.replace(second=0, microsecond=0), caption) if show else None
+        weather = wallclock.weather_line(self.weather, s.language, time.time()) if s.show_weather else None
+        show = (
+            self.state in (PlayerState.PLAYING, PlayerState.PAUSED)
+            and wallclock.visible(s, now)
+            and bool(wallclock.info_lines(s, now, weather))
+        )
+        position = wallclock.effective_position(s, caption, now)
+        want: Any = (s, now.replace(second=0, microsecond=0), caption, weather) if show else None
         if backend is self._clock_backend and want == self._clock_drawn:
             return
-        render = (lambda res_x: wallclock.clock_ass(s, now, res_x, caption_shown=caption)) if show else None
+
+        def render_at(fade: float) -> Callable[[int], str]:
+            return lambda res_x: wallclock.clock_ass(s, now, res_x, caption_shown=caption, weather=weather, fade=fade)
+
+        same_backend = backend is self._clock_backend
+        moved = show and same_backend and self._clock_position not in (None, position)
+        faded_out = False
+        if s.effect != "none" and same_backend and self._clock_render is not None and (moved or not show):
+            faded_out = await self._fade(backend, self._clock_render, fade_in=False)
+        if show and s.effect != "none" and (moved or not same_backend or self._clock_render is None):
+            ok = await self._fade(backend, render_at, fade_in=True)
+        elif not show and faded_out:
+            ok = True  # the fade already removed it
+        else:
+            ok = await self._set_clock(backend, render_at(1.0) if show else None)
+        if ok:
+            self._clock_drawn, self._clock_backend = want, backend
+            self._clock_render = render_at if show else None
+            self._clock_position = position if show else None
+
+    async def _set_clock(self, backend: PlayerBackend, render: Callable[[int], str] | None) -> bool:
         async with self._lock:
             if self.backend is not backend:
-                return
+                return False
             try:
                 await backend.set_clock(render)
             except PlayerError as exc:
                 log.warning("cannot draw the clock: %s", exc)
-                return
-        self._clock_drawn, self._clock_backend = want, backend
+                return False
+        return True
+
+    async def _fade(
+        self, backend: PlayerBackend, render_at: Callable[[float], Callable[[int], str]], *, fade_in: bool
+    ) -> bool:
+        steps = 6
+        for i in range(1, steps + 1):
+            level = i / steps if fade_in else 1 - i / steps
+            if not await self._set_clock(backend, render_at(level) if level > 0 else None):
+                return False
+            if i < steps:
+                await asyncio.sleep(self.fade_step)
+        return True
+
+    async def cmd_weather(self, raw: Any) -> dict[str, Any] | None:
+        """Weather for the info layer (from Home Assistant); ``None`` clears it."""
+        if raw is None:
+            self.weather = None
+        else:
+            try:
+                self.weather = wallclock.parse_weather(raw, time.time())
+            except wallclock.ClockError as exc:
+                raise CommandError("invalid_argument", str(exc)) from exc
+        self._clock_wake.set()
+        return self.weather.to_json(time.time()) if self.weather else None
 
     async def cmd_clock(self, raw: Any) -> dict[str, Any]:
         """Return the clock settings; with an object, change them first (partial updates allowed)."""
@@ -684,6 +738,7 @@ class Supervisor:
             },
             "overlay": self.overlay_text,
             "clock": self.clock_settings.to_json(),
+            "weather": self.weather.to_json(time.time()) if self.weather else None,
             "health": {
                 "consecutive_failures": self.consecutive_failures,
                 "recent_failures": len(self.failures),

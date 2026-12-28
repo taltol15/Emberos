@@ -10,6 +10,7 @@ Topics (``<node>`` is a random id kept in the settings, e.g. ``emberos_1a2b3c4d`
     emberos/<node>/availability         online / offline (retained, last will)
     emberos/<node>/state                JSON with every value (retained)
     emberos/<node>/<control>/set        commands from Home Assistant
+    emberos/<node>/weather/set          weather for the screen: {"condition", "temperature", "unit"}
     <prefix>/<component>/<node>/<control>/config   discovery (retained)
 
 Security: the broker must be on the local network (checked here, and the web service's
@@ -33,6 +34,7 @@ from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 from .. import __version__
+from ..clock import MESSAGE_MAX
 from ..clock import MODES as CLOCK_MODES
 from .mqtt import MqttClient, MqttError, Will
 
@@ -240,6 +242,15 @@ class Bridge:
             entity("switch", "mute", "Mute", icon="mdi:volume-off", **control("mute")),
             entity("select", "clock", "Clock", icon="mdi:clock-outline", options=list(CLOCK_MODES), **control("clock")),
             entity(
+                "text",
+                "message",
+                "Message",
+                icon="mdi:message-text-outline",
+                max=MESSAGE_MAX,
+                mode="text",
+                **control("message"),
+            ),
+            entity(
                 "sensor", "status", "Status", icon="mdi:information-outline", value_template="{{ value_json.status }}"
             ),
         ]
@@ -261,6 +272,7 @@ class Bridge:
             "volume": user.get("volume"),
             "mute": on_off(bool(user.get("muted"))),
             "clock": clock.get("mode", "off"),
+            "message": clock.get("message", ""),
             "screen": on_off(power != "standby"),
         }
 
@@ -315,6 +327,14 @@ class Bridge:
             await self.player("scene", {"id": to_id[text]})
         elif key == "clock" and text in CLOCK_MODES:
             await self.player("clock", {"clock": {"mode": text}})
+        elif key == "message":
+            await self.player("clock", {"clock": {"message": text[:MESSAGE_MAX]}})
+        elif key == "weather":
+            try:
+                weather = json.loads(text) if text not in ("", "null", "none") else None
+            except ValueError:
+                return False
+            await self.player("weather", {"weather": weather})
         elif key == "screen" and text in ("ON", "OFF") and self._screen:
             await self.player("display", {"power": "on" if text == "ON" else "standby"})
         else:

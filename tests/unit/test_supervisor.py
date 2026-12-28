@@ -375,3 +375,65 @@ async def test_clock_is_drawn_hidden_and_persisted(h: Harness) -> None:
 
     h.sup._flush_state(force=True)
     assert h.store.load().clock == h.sup.clock_settings.to_json()
+
+
+async def test_weather_message_and_effects(h: Harness) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    now = datetime(2026, 12, 27, 19, 15, 2, tzinfo=UTC)
+    h.sup.wall = lambda: now
+    h.sup.fade_step = 0
+    await h.boot()
+    await h.sup.cmd_clock({"mode": "always", "show_weather": True, "message": "Shabbat shalom", "language": "en"})
+    await h.sup.refresh_clock(now)
+    assert h.backend.clock is not None and "Shabbat shalom" in h.backend.clock and "Rain" not in h.backend.clock
+    w = await h.sup.cmd_weather({"condition": "rainy", "temperature": 17.6, "unit": "°C"})
+    assert w is not None and w["condition"] == "rainy"
+    assert h.sup.status()["weather"]["temperature"] == 17.6
+    await h.sup.refresh_clock(now)
+    assert "☂ 18°C Rain" in (h.backend.clock or "")
+    with pytest.raises(CommandError):
+        await h.sup.cmd_weather({"condition": "volcano"})
+    assert await h.sup.cmd_weather(None) is None
+    await h.sup.refresh_clock(now)
+    assert "Rain" not in (h.backend.clock or "")
+
+    # only a message, no time or date
+    await h.sup.cmd_clock({"show_time": False, "show_date": False})
+    await h.sup.refresh_clock(now)
+    assert h.backend.clock is not None and "19:15" not in h.backend.clock and "Shabbat shalom" in h.backend.clock
+    # nothing at all to show: the layer is removed
+    await h.sup.cmd_clock({"message": ""})
+    await h.sup.refresh_clock(now)
+    assert h.backend.clock is None
+
+    # "move": fades out, changes corner, fades in
+    await h.sup.cmd_clock({"show_time": True, "effect": "move", "move_minutes": 10, "position": "top-left"})
+    await h.sup.refresh_clock(now)
+    # corners turn clockwise from top-left every 10 minutes of the day: 19:15 is turn 115, bottom-left
+    assert "\\an1" in (h.backend.clock or "")
+    h.backend.clock_history.clear()
+    later = now + timedelta(minutes=10)
+    await h.sup.refresh_clock(later)
+    drawn = h.backend.clock_history
+    assert None in drawn  # faded out completely before moving
+    cut = drawn.index(None)
+
+    def alphas(part: list[str | None]) -> list[int]:
+        return [int(c.split("\\1a&H")[1][:2], 16) for c in part if c]
+
+    out, back = alphas(drawn[:cut]), alphas(drawn[cut + 1 :])
+    assert len(out) == 5 and out == sorted(out)  # more and more transparent
+    assert "\\an1" in (drawn[0] or "")
+    assert len(back) == 6 and back == sorted(back, reverse=True)  # then back in the new corner
+    alphas_all = back
+    assert "\\an7" in (h.backend.clock or "")  # next corner clockwise: top-left
+    assert alphas_all[-1] == round(255 * (1 - 0.85))  # back to full opacity
+
+    # "fade": fades when it hides (interval)
+    await h.sup.cmd_clock({"mode": "interval", "interval_minutes": 15, "duration_seconds": 10, "effect": "fade"})
+    start = datetime(2026, 12, 27, 19, 30, 1, tzinfo=UTC)
+    await h.sup.refresh_clock(start)
+    h.backend.clock_history.clear()
+    await h.sup.refresh_clock(start + timedelta(seconds=20))
+    assert len(h.backend.clock_history) == 6 and h.backend.clock_history[-1] is None

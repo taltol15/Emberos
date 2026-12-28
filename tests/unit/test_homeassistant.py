@@ -160,6 +160,8 @@ class FakePlayer:
         self.calls: list[tuple[str, Any]] = []
         self.user: dict[str, Any] = {"volume": 60, "muted": False, "stopped": False, "active_scene": "fire"}
         self.clock = "off"
+        self.message = ""
+        self.weather: Any = None
         self.cec = True
         self.scenes = [{"id": "fire", "name": "Fireplace"}, {"id": "rain", "name": "Rain"}]
 
@@ -172,7 +174,7 @@ class FakePlayer:
                 "state": "stopped" if self.user["stopped"] else "playing",
                 "scene": {"id": self.user["active_scene"], "name": "x"},
                 "user": dict(self.user),
-                "clock": {"mode": self.clock},
+                "clock": {"mode": self.clock, "message": self.message},
                 "display": {"power_control": {"available": self.cec}, "last_power_request": None},
             }
         if cmd in ("play", "stop"):
@@ -184,7 +186,11 @@ class FakePlayer:
         elif cmd == "scene":
             self.user["active_scene"] = args["id"] if args else None
         elif cmd == "clock":
-            self.clock = args["clock"]["mode"] if args else "off"
+            change = args["clock"] if args else {}
+            self.clock = change.get("mode", self.clock)
+            self.message = change.get("message", self.message)
+        elif cmd == "weather":
+            self.weather = args["weather"] if args else None
         return {"ok": True}
 
 
@@ -255,7 +261,7 @@ async def test_bridge_end_to_end(tmp_path: Path) -> None:
             assert f"homeassistant/switch/{node}/screen/config" in watcher.seen  # CEC works
             assert watcher.state(node) == {
                 "status": "playing", "fire": "ON", "scene": "Fireplace", "volume": 60,
-                "mute": "OFF", "clock": "off", "screen": "ON",
+                "mute": "OFF", "clock": "off", "screen": "ON", "message": "",
             }  # fmt: skip
 
             # commands from Home Assistant
@@ -269,6 +275,21 @@ async def test_bridge_end_to_end(tmp_path: Path) -> None:
             await ha.publish(f"emberos/{node}/screen/set", "OFF")
             await asyncio.sleep(0.3)
             assert ("display", {"power": "standby"}) in player.calls
+
+            # personal message and weather
+            text = json.loads(watcher.seen[f"homeassistant/text/{node}/message/config"])
+            assert text["max"] == 80 and text["command_topic"] == f"emberos/{node}/message/set"
+            await ha.publish(f"emberos/{node}/message/set", "שבת שלום")
+            await watcher.wait_for(lambda: watcher.state(node).get("message") == "שבת שלום")
+            await ha.publish(f"emberos/{node}/weather/set", '{"condition": "rainy", "temperature": 17.5, "unit": "°C"}')
+            for _ in range(50):
+                if player.weather:
+                    break
+                await asyncio.sleep(0.05)
+            assert player.weather == {"condition": "rainy", "temperature": 17.5, "unit": "°C"}
+            await ha.publish(f"emberos/{node}/weather/set", "not json")
+            await asyncio.sleep(0.3)
+            assert player.weather["condition"] == "rainy"
 
             # anything else is ignored: unknown control, bad values, other topics, oversized payloads
             before = list(player.calls)

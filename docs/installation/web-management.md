@@ -37,6 +37,10 @@ out, and shows a new setup code on the TV.
   at once. In "always" mode the clock moves by a few pixels every minute against burn-in. The
   clock is drawn above the scene by the player (no re-encoding) and is hidden while playback
   is stopped. Also `emberctl clock [off|always|interval] [--every MIN] [--for SEC]`.
+  Besides the time and date it can show the weather (sent by Home Assistant, see
+  [home-assistant.md](home-assistant.md); hidden when older than 3 hours) and a personal
+  message of up to 80 characters. Effects: none, fade (fades in and out), or fade and move
+  (comes back in the next corner each time it appears, or every few minutes in "always").
 - **System**: device status, password change, language, recent activity; device name, time
   zone, restart and shutdown, Wi-Fi (through `emberos-helper`, ADR-0010); settings backup and
   restore (the file never holds the password or Wi-Fi passwords).

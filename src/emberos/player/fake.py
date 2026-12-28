@@ -29,6 +29,7 @@ class FakeBackend(PlayerBackend):
         self.fit = "fit"
         self.overlay: str | None = None
         self.clock: str | None = None
+        self.clock_history: list[str | None] = []
         self.fail_start = 0  # number of upcoming start() calls that fail
         self.fail_paths: set[Path] = set()
         self.hang_probe = False
@@ -107,6 +108,7 @@ class FakeBackend(PlayerBackend):
     async def set_clock(self, render: Callable[[int], str] | None) -> None:
         self._require()
         self.clock = render(1280) if render else None
+        self.clock_history.append(self.clock)
 
     async def probe(self) -> PlaybackProbe:
         self._require()

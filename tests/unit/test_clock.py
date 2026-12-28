@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from emberos import clock as C
 from emberos.clock import (
     MARGIN,
     OSD_HEIGHT,
@@ -125,3 +126,61 @@ def test_osd_width_follows_the_screen() -> None:
     assert osd_res_x({"w": 3440, "h": 1440}) == 1720
     assert osd_res_x({"w": 0, "h": 0}) == 1280
     assert osd_res_x(None) == 1280
+
+
+def test_message_is_one_clean_line() -> None:
+    s = C.parse_clock({"message": "  Happy\nbirthday\tNoa  "})
+    assert s.message == "Happy birthday Noa"
+    for bad in ("x" * 81, 5, "bell\x07", "c1\x9b"):
+        with pytest.raises(C.ClockError):
+            C.parse_clock({"message": bad})
+    with pytest.raises(C.ClockError):
+        C.parse_clock({"effect": "spin"})
+    with pytest.raises(C.ClockError):
+        C.parse_clock({"move_minutes": 0})
+
+
+def test_weather_from_home_assistant() -> None:
+    w = C.parse_weather({"condition": "pouring", "temperature": "21.4", "unit": "°C"}, received=1000.0)
+    assert w.temperature == 21.4 and w.unit == "°C"
+    assert C.weather_line(w, "en", 1000.0) == "☔ 21°C Heavy rain"
+    assert C.weather_line(w, "he", 1000.0) == "☔ 21°C גשם חזק"
+    assert C.weather_line(w, "en", 1000.0 + C.WEATHER_MAX_AGE + 1) is None  # too old to show
+    assert C.parse_weather({"condition": "sunny", "temperature": None, "unit": "F"}, 0).unit == "°F"
+    assert C.weather_line(C.parse_weather({"condition": "sunny"}, 0), "en", 0) == "☀ Sunny"
+    for bad in (
+        {"condition": "volcano"},
+        {"condition": "sunny", "temperature": "warm"},
+        {"condition": "sunny", "temperature": 500},
+        {"condition": "sunny", "temperature": True},
+        {"condition": "sunny", "unit": "K"},
+        {"condition": "sunny", "extra": 1},
+        "sunny",
+    ):
+        with pytest.raises(C.ClockError):
+            C.parse_weather(bad, 0)
+
+
+def test_info_lines_and_drawing() -> None:
+    now = datetime(2026, 12, 27, 19, 5)
+    s = C.parse_clock({"mode": "always", "show_weather": True, "message": "{\\b1}hi"})
+    lines = C.info_lines(s, now, "☂ 18° Rain")
+    assert [t for t, _ in lines] == ["19:05", "Sunday, 27 December", "☂ 18° Rain", "{\\b1}hi"]
+    ass = C.clock_ass(s, now, 1280, weather="☂ 18° Rain")
+    assert "(/b1)hi" in ass and "{\\b1}" not in ass  # no ASS override from the message
+    assert ass.count("\\N") == 3
+    assert C.clock_ass(C.parse_clock({"show_time": False, "show_date": False}), now, 1280) == ""
+    # weather is only drawn when turned on
+    assert "Rain" not in C.clock_ass(C.parse_clock({"mode": "always"}), now, 1280, weather="☂ 18° Rain")
+    # fade scales the opacity: 0 is fully transparent
+    assert "\\1a&HFF&" in C.clock_ass(s, now, 1280, fade=0.0)
+
+
+def test_move_effect_turns_through_the_corners() -> None:
+    s = C.parse_clock({"mode": "always", "effect": "move", "move_minutes": 10, "position": "top-left"})
+    corners = [C.effective_position(s, False, datetime(2026, 12, 27, 0, m)) for m in (0, 10, 20, 30, 40)]
+    assert corners == ["top-left", "top-right", "bottom-right", "bottom-left", "top-left"]
+    assert C.effective_position(s, True, datetime(2026, 12, 27, 0, 20)) == "top-right"  # caption bottom right
+    i = C.parse_clock({"mode": "interval", "interval_minutes": 15, "duration_seconds": 10, "effect": "move"})
+    assert C.effective_position(i, False, datetime(2026, 12, 27, 0, 15, 3)) == "bottom-right"
+    assert C.effective_position(C.parse_clock({"mode": "always"}), False, datetime(2026, 12, 27, 0, 10)) == "top-right"

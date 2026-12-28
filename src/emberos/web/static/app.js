@@ -798,6 +798,7 @@ function haSection() {
     err,
     h("div", { class: "row" }, h("button", { class: "primary", type: "submit", text: t("save") })),
     status,
+    d.enabled && d.node_id ? h("p", { class: "hint" }, t("ha_node"), " ", h("bdi", { dir: "ltr", text: d.node_id })) : null,
     h("p", { class: "hint", text: t("ha_remote_hint") }));
     box.replaceChildren(form);
   }
@@ -813,10 +814,12 @@ function haSection() {
 function clockSection() {
   const box = h("section", { class: "card" }, h("p", { class: "muted", text: t("loading") }));
   let c = null;
+  let weather = null;
   const send = async (patch) => {
     try { c = await api("PUT", "/player/clock", patch).then((r) => r.value); render(); } catch (e) { toast(errText(e), true); render(); }
   };
   const sendOpacity = debounce((v) => send({ opacity: v }), 300);
+  const sendMessage = debounce((v) => send({ message: v }), 800);
   function seg(label, key, values, labelKey) {
     const g = h("div", { class: "seg", role: "group", "aria-label": label });
     values.forEach((v) => g.append(h("button", {
@@ -858,8 +861,28 @@ function clockSection() {
       const lang = h("select", { onchange: (e) => send({ language: e.target.value }) },
         h("option", { value: "en", text: "English" }), h("option", { value: "he", text: "עברית" }));
       lang.value = c.language;
+      const message = h("input", { type: "text", maxlength: "80", value: c.message, placeholder: t("clock_message_hint"), "aria-label": t("clock_message") });
+      message.addEventListener("input", () => sendMessage(message.value));
+      const weatherNote = weather
+        ? t("clock_weather_last", { min: Math.round(weather.age_seconds / 60) })
+        : t("clock_weather_none");
       kids.push(
+        check("show_time", "clock_show_time"),
         check("show_date", "clock_show_date"),
+        check("show_weather", "clock_show_weather"),
+      );
+      if (c.show_weather) kids.push(h("div", { class: "hint", text: weatherNote }));
+      kids.push(
+        h("label", { text: t("clock_message") }), message,
+        h("label", { text: t("clock_effect") }),
+        h("div", { class: "row" }, seg(t("clock_effect"), "effect", ["none", "fade", "move"], "clock_effect")),
+        h("div", { class: "hint", text: t(`clock_effect_${c.effect}_hint`) }),
+      );
+      if (c.effect === "move" && c.mode === "always") {
+        kids.push(h("label", { text: t("clock_move_every") }),
+          select("move_minutes", [1, 5, 10, 15, 30, 60], (v) => t("clock_minutes", { n: v })));
+      }
+      kids.push(
         check("hour24", "clock_hour24"),
         h("label", { text: t("clock_language") }), lang,
         h("label", { text: t("clock_position") }),
@@ -880,6 +903,7 @@ function clockSection() {
         return;
       }
       c = st.player.clock;
+      weather = st.player.weather || null;
       render();
     } catch (e) { box.replaceChildren(h("p", { class: "error", text: errText(e) })); }
   })();

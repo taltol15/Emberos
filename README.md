@@ -25,8 +25,9 @@ on your home network. No cloud, no account, no ads, no telemetry.
   TV on/standby over HDMI-CEC (if the TV supports it), weekly schedule.
 - **Your own videos**: upload a clip from the phone; the device converts it into a seamless loop.
 - **Device settings**: name, time zone, Wi-Fi, restart and shutdown from the page.
-- **Clock on the screen** (optional): always, or for a few seconds every few minutes; date in
-  English or Hebrew; moves slightly so it does not burn into OLED or plasma screens.
+- **Clock, weather and a personal message on the screen** (optional): always, or for a few
+  seconds every few minutes; English or Hebrew; fade and move effects that also protect
+  OLED and plasma screens from burn-in. Weather comes from Home Assistant.
 - **First start without a network**: a temporary setup Wi-Fi network, with its password shown
   on the TV.
 - **Home Assistant** (optional): the device appears in Home Assistant by itself (MQTT), for

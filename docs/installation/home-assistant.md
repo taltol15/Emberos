@@ -34,11 +34,34 @@ network, the usual way Home Assistant talks to local devices.
 | Volume | number | 0 up to the device's maximum volume |
 | Mute | switch | Sound off or on |
 | Clock | select | On-screen clock: `off`, `always`, `interval` (other clock settings stay as set on the page) |
+| Message | text | Personal message on the screen, up to 80 characters (empty: none) |
 | TV screen | switch | Turns the TV on or puts it in standby over HDMI-CEC; only shown when CEC works |
 | Status | sensor | `playing`, `paused`, `stopped`, `recovering`, ... |
 
 When EmberOS is switched off or loses the network, the controls show as unavailable.
 Turning the connection off on the page removes the device from Home Assistant.
+
+## Weather on the screen
+EmberOS does not fetch the weather itself (it makes no internet connections). Home
+Assistant sends it:
+
+1. Import the blueprint
+   [`homeassistant/blueprints/automation/emberos_weather.yaml`](../../homeassistant/blueprints/automation/emberos_weather.yaml):
+   Settings → Automations & scenes → Blueprints → Import blueprint, and paste the address
+   of that file on GitHub (or copy the file to `config/blueprints/automation/emberos/`).
+2. Create an automation from it: pick your weather entity (for example `weather.home`) and
+   enter the device id shown on the EmberOS page under System → Home Assistant
+   (for example `emberos_1a2b3c4d`).
+3. On the EmberOS page, System → On-screen info, turn on **Show the weather**.
+
+The automation sends the weather when it changes and every 30 minutes. EmberOS hides
+weather older than 3 hours. Without the blueprint, any automation can publish to
+`emberos/<id>/weather/set` a JSON object like
+`{"condition": "rainy", "temperature": 14.3, "unit": "°C"}` (condition: a Home Assistant
+weather condition such as `sunny`, `cloudy`, `rainy`, `snowy`).
+
+Automation idea: set the **Message** text entity from an automation, for example
+"Happy birthday!" on a date, or a reminder at a set time.
 
 ## Control from outside the home
 Use Home Assistant's own remote access (Home Assistant Cloud, or your own setup). Nothing

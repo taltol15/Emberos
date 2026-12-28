@@ -12,6 +12,11 @@ versioning: [SemVer](https://semver.org/).
   System page or with `PUT /api/v1/homeassistant`. Control from outside the home goes
   through Home Assistant's own remote access; EmberOS opens nothing to the internet. Uses a
   small built-in MQTT client (ADR-0012). See docs/installation/home-assistant.md.
+- On-screen info: besides the clock and date, the weather (sent by Home Assistant through a
+  ready blueprint; EmberOS itself fetches nothing from the internet) and a personal message
+  (from the page or the new Home Assistant "Message" entity). Each part can be turned on
+  or off. Effects: fade, or fade and move to the next corner each time it appears (also
+  against burn-in).
 
 ### Fixed
 - Setup Wi-Fi: when joining the home Wi-Fi from the setup network failed (for example a

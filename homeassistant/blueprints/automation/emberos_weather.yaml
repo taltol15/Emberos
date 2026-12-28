@@ -1,0 +1,53 @@
+# Sends the weather from a Home Assistant weather entity to an EmberOS device, which can
+# show it on the TV next to the clock (System page -> On-screen info -> Weather).
+# Import: Settings -> Automations & scenes -> Blueprints -> Import blueprint, with the
+# address of this file on GitHub; or copy it to config/blueprints/automation/emberos/.
+blueprint:
+  name: EmberOS weather on the TV
+  description: >-
+    Sends the current weather (condition and temperature) to an EmberOS device when it
+    changes and every 30 minutes. Needs the EmberOS Home Assistant connection (MQTT).
+  domain: automation
+  source_url: https://github.com/taltol15/emberos/blob/main/homeassistant/blueprints/automation/emberos_weather.yaml
+  input:
+    weather_entity:
+      name: Weather
+      selector:
+        entity:
+          filter:
+            - domain: weather
+    device_id:
+      name: EmberOS device id
+      description: Shown on the EmberOS page under System -> Home Assistant, for example emberos_1a2b3c4d.
+      selector:
+        text:
+
+mode: restart
+
+trigger:
+  - platform: state
+    entity_id: !input weather_entity
+  - platform: state
+    entity_id: !input weather_entity
+    attribute: temperature
+  - platform: time_pattern
+    minutes: "/30"
+  - platform: homeassistant
+    event: start
+
+variables:
+  weather: !input weather_entity
+  node: !input device_id
+
+condition:
+  - condition: template
+    value_template: "{{ states(weather) not in ['unknown', 'unavailable'] }}"
+
+action:
+  - service: mqtt.publish
+    data:
+      topic: "emberos/{{ node }}/weather/set"
+      payload: >-
+        {{ {"condition": states(weather),
+            "temperature": state_attr(weather, "temperature"),
+            "unit": state_attr(weather, "temperature_unit") or "°C"} | to_json }}
