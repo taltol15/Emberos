@@ -63,7 +63,7 @@ checks were not reported, so they stay "Not run" until each is confirmed.
 | C-01 | Clock "always": appears within a minute, follows the time zone set on the page, Hebrew date reads correctly | Partly observed: the owner's video of 2026-12-28 shows the clock in "always" mode on a Pi 4 with the correct local time (07:27, matching the recording time) and a correct Hebrew date; "within a minute" and a time zone change were not checked |
 | C-02 | Clock "every 15 minutes for 15 seconds": appears at :00/:15/:30/:45 and hides again | Not run |
 | C-03 | Playback stays smooth with the clock shown (dropped frames in `emberctl status`) | Not run |
-| H-01 | Home Assistant: with the Mosquitto add-on, the page says "Connected" and the device with its controls appears in Home Assistant | Not run |
+| H-01 | Home Assistant: with the Mosquitto add-on, the page says "Connected" and the device with its controls appears in Home Assistant | Pass (owner, 2026-12-28): the owner reports "Connected"; their screenshot shows the device under MQTT with Clock, Fire, Mute, Scene, TV screen, Volume and Status, and values that match the player (playing, clock always, a scene with a Hebrew name) |
 | H-02 | Home Assistant: fire on/off, scene, volume and clock from Home Assistant change the TV within a few seconds; changes made on the page show in Home Assistant | Not run |
 | H-03 | Home Assistant: unplugging the Pi shows the controls as unavailable; after it boots they work again without touching anything | Not run |
 
