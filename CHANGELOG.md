@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-28
+
 ### Added
 - Home Assistant: EmberOS can connect to an MQTT broker on the home network and appears in
   Home Assistant by itself (MQTT discovery) with fire on/off, scene, volume, mute, clock

@@ -10,7 +10,7 @@ EmberOS הופך Raspberry Pi 4 וטלוויזיה לאח בוערת (או לג�
 
 [English](README.md)
 
-> **מצב: גרסת תצוגה מוקדמת (0.2).** נבדק אצל היוצר על Raspberry Pi 4 Model B אחד: הניגון
+> **מצב: גרסת תצוגה מוקדמת (0.3).** נבדק אצל היוצר על Raspberry Pi 4 Model B אחד: הניגון
 > (1080p30, H.264, פענוח בחומרה) ודף הניהול עובדים. התכונות החדשות (הגדרות מכשיר, הגדרת Wi-Fi,
 > HTTPS, קובצי סצנה, גיבוי, שעון) עוברות בדיקות אוטומטיות ושימוש של היוצר, אבל עוד לא עברו את כל
 > רשימת בדיקות החומרה ([ROADMAP.md](ROADMAP.md)). עדיין אין קובץ מוכן לצריבה על כרטיס: מתקינים
@@ -48,7 +48,7 @@ EmberOS הופך Raspberry Pi 4 וטלוויזיה לאח בוערת (או לג�
 - **Raspberry Pi Imager** (צורב את מערכת ההפעלה על הכרטיס): <https://www.raspberrypi.com/software/>
 - **Raspberry Pi OS Lite 64-bit**, אם רוצים להוריד לבד: <https://www.raspberrypi.com/software/operating-systems/>
 - **Debian 13** למחשב רגיל (בחרו את המתקין הקטן "netinst"): <https://www.debian.org/download>
-- **EmberOS** עצמו: המאגר הזה, או קובץ ההתקנה מדף [Releases](https://github.com/taltol15/emberos/releases) (הגרסה האחרונה: 0.2.0, תצוגה מוקדמת). קובץ מוכן לצריבה מתוכנן, אבל עוד לא קיים.
+- **EmberOS** עצמו: המאגר הזה, או קובץ ההתקנה מדף [Releases](https://github.com/taltol15/emberos/releases) (הגרסה האחרונה: 0.3.0, תצוגה מוקדמת). קובץ מוכן לצריבה מתוכנן, אבל עוד לא קיים.
 
 ## התקנה על Raspberry Pi 4
 
