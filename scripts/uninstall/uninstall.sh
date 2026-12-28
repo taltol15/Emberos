@@ -28,7 +28,7 @@ systemctl disable --now emberos-web.service emberos-player.service emberos-helpe
 systemctl stop emberos-helper.service >/dev/null 2>&1 || true
 rm -f /etc/systemd/system/emberos-player.service /etc/systemd/system/emberos-web.service \
   /etc/systemd/system/emberos-helper.socket /etc/systemd/system/emberos-helper.service
-rm -f /etc/avahi/services/emberos-web.service
+rm -f /etc/avahi/services/emberos-web.service /etc/NetworkManager/conf.d/50-emberos-wifi.conf
 systemctl daemon-reload 2>/dev/null || true
 
 if [ -f /etc/emberos/appliance-display ]; then

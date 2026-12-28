@@ -6,7 +6,7 @@ user (checked with SO_PEERCRED), and only these actions, each with validated
 arguments and a fixed argv (never a shell):
 
     info, reboot, poweroff, set_hostname, set_timezone, timezones,
-    wifi_status, wifi_scan, wifi_connect, wifi_forget, hotspot_start, hotspot_stop
+    wifi_status, wifi_saved, wifi_scan, wifi_connect, wifi_forget, hotspot_start, hotspot_stop
 
 Wi-Fi passwords are written to a root-only NetworkManager keyfile instead of
 being passed on a command line (where other local users could read them).
@@ -308,6 +308,25 @@ class Helper:
                     saved += 1
         return {"available": wifi is not None, "devices": devices, "hotspot": hotspot, "saved_wifi": saved}
 
+    def wifi_saved(self) -> list[str]:
+        """SSIDs of the saved Wi-Fi networks (never their passwords)."""
+        rc, out = self.run(["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show"], CMD_TIMEOUT)
+        if rc != 0:
+            return []
+        ssids: list[str] = []
+        for line in out.splitlines()[:64]:
+            parts = split_terse(line)
+            if len(parts) < 2 or parts[1] not in ("802-11-wireless", "wifi") or parts[0] == HOTSPOT_CON:
+                continue
+            rc, value = self.run(
+                ["nmcli", "-g", "802-11-wireless.ssid", "connection", "show", "id", parts[0]], CMD_TIMEOUT
+            )
+            # -g prints the value alone; undo nmcli's backslash escapes (":" may or may not be escaped)
+            ssid = re.sub(r"\\(.)", r"\1", value.strip()) if rc == 0 else ""
+            if ssid and ssid not in ssids:
+                ssids.append(ssid)
+        return ssids
+
     def wifi_scan(self) -> list[dict[str, Any]]:
         out = self._check(
             ["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list", "--rescan", "yes"],
@@ -409,6 +428,7 @@ class Helper:
             "wifi_connect": lambda: self.wifi_connect(args),
             "wifi_forget": lambda: self.wifi_forget(args),
             "hotspot_start": lambda: self.hotspot_start(args),
+            "wifi_saved": self.wifi_saved,
             "hotspot_stop": self.hotspot_stop,
         }
         fn = table.get(cmd)

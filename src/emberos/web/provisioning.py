@@ -20,6 +20,10 @@ says what went wrong, so the phone can rejoin and try again.
   only after ``known_offline_after`` seconds and closes after ``known_max_open`` seconds, so
   the radio goes back to retrying the saved networks; it may open again after the next
   offline period, each time with a new password.
+- While a saved network can be seen in a scan, the trouble is the connection, not a new
+  home: NetworkManager keeps retrying it, and taking the radio for the setup network would
+  only keep the device offline longer. The setup network then opens only after
+  ``visible_offline_after`` seconds (for example after the router's password was changed).
 """
 
 from __future__ import annotations
@@ -34,6 +38,7 @@ from typing import Any
 log = logging.getLogger("emberos.web.setup")
 
 HOTSPOT_CON = "emberos-setup"
+VISIBLE_RESCAN = 120.0  # while a saved network is in range, look again this often
 NOTICE_SECONDS = 180.0  # "connected" message on the TV
 SWITCH_NOTICE_SECONDS = 120.0  # "joining ..." message, if no result comes
 Call = Callable[[str, dict[str, Any] | None], Awaitable[Any]]
@@ -51,6 +56,7 @@ class SetupNetwork:
     max_open: float = 1800.0
     known_offline_after: float = 900.0
     known_max_open: float = 600.0
+    visible_offline_after: float = 3600.0
     clock: Callable[[], float] = time.monotonic
     active: dict[str, Any] | None = None
     started: float = 0.0
@@ -64,6 +70,8 @@ class SetupNetwork:
     notice: str | None = None  # short message for the TV while switching or after success
     notice_until: float = 0.0
     previous: dict[str, str] | None = None  # the setup network to reopen after a failed switch
+    saved_visible: bool = False  # a saved network was seen in the last scan while offline
+    _next_scan: float = 0.0
     _wake: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
 
     def wake(self) -> None:
@@ -116,6 +124,7 @@ class SetupNetwork:
             self.offline_since = None
             self.failed = None
             self.previous = None
+            self.saved_visible = False
             if self.switching_to is not None and not (self.notice or "").startswith("Wi-Fi connected"):
                 self.notice, self.notice_until = f"Wi-Fi connected: {self.switching_to}", now + NOTICE_SECONDS
             self.switching_to = None
@@ -126,6 +135,16 @@ class SetupNetwork:
         if self.switching_to is not None:
             return 5.0
         return 300.0 if self.expired and self.active is None else 10.0
+
+    async def _saved_visible(self) -> bool:
+        try:
+            saved = await self.call("wifi_saved", None)
+        except HelperFailed:
+            return False
+        if not isinstance(saved, list):
+            return False
+        seen = {str(n.get("ssid")) for n in self.networks if isinstance(n, dict) and n.get("ssid")}
+        return any(isinstance(x, str) and x in seen for x in saved)
 
     async def _offline(self, now: float, status: dict[str, Any]) -> None:
         if self.active is not None:
@@ -155,7 +174,10 @@ class SetupNetwork:
             self.offline_since = now
             return
         known = int(status.get("saved_wifi") or 0) > 0
-        if now - self.offline_since < (self.known_offline_after if known else self.offline_after):
+        offline_for = now - self.offline_since
+        if offline_for < (self.known_offline_after if known else self.offline_after):
+            return
+        if known and self.saved_visible and offline_for < self.visible_offline_after and now < self._next_scan:
             return
         try:
             nets = await self.call("wifi_scan", None)
@@ -163,6 +185,14 @@ class SetupNetwork:
                 self.networks = nets  # the radio cannot scan well while it is an access point
         except HelperFailed:
             pass
+        if known and self.failed is None:  # after a failed switch the owner is waiting: open now
+            visible = await self._saved_visible()
+            if visible and not self.saved_visible:
+                log.info("offline, but a saved Wi-Fi network is in range: not opening the setup network yet")
+            self.saved_visible = visible
+            if visible and offline_for < self.visible_offline_after:
+                self._next_scan = now + VISIBLE_RESCAN
+                return
         try:
             info = await self.call("hotspot_start", self.previous)
         except HelperFailed as exc:

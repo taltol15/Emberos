@@ -272,6 +272,17 @@ install -m 0644 "$SRC_DIR/os/systemd/emberos-helper.service" /etc/systemd/system
 if [ -d /etc/avahi/services ]; then
   install -m 0644 "$SRC_DIR/os/avahi/emberos-web.service" /etc/avahi/services/emberos-web.service
 fi
+if [ -d /etc/NetworkManager ]; then
+  install -d -m 0755 /etc/NetworkManager/conf.d
+  install -m 0644 "$SRC_DIR/os/networkmanager/emberos-wifi.conf" /etc/NetworkManager/conf.d/50-emberos-wifi.conf
+  # takes effect on the next Wi-Fi connection; switch it off now without dropping this session
+  if [ "$IMAGE_BUILD" = 0 ] && command -v iw >/dev/null; then
+    for dev in /sys/class/net/*/wireless; do
+      [ -e "$dev" ] || continue
+      iw dev "$(basename "$(dirname "$dev")")" set power_save off 2>/dev/null || true
+    done
+  fi
+fi
 if [ "$IMAGE_BUILD" = 0 ]; then systemctl daemon-reload; fi
 systemctl enable emberos-player.service emberos-web.service emberos-helper.socket >/dev/null 2>&1
 if [ "$DO_START" = 1 ]; then

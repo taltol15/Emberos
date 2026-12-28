@@ -35,6 +35,7 @@ class FakeHelper:
         self.calls: list[str] = []
         self.args: dict[str, Any] = {}
         self.fail_start = False
+        self.saved: list[str] = []
 
     async def __call__(self, cmd: str, args: dict[str, Any] | None) -> Any:
         self.calls.append(cmd)
@@ -55,6 +56,8 @@ class FakeHelper:
             return {"ssid": f"EmberOS-Setup-005{n}", "password": f"mnpqrstuv{n}", "address": "10.42.0.1"}
         if cmd == "hotspot_stop":
             return {"stopped": True}
+        if cmd == "wifi_saved":
+            return self.saved
         raise AssertionError(cmd)
 
 
@@ -227,3 +230,33 @@ def test_connected_externally_counts_as_online() -> None:
     assert SetupNetwork.online(_status(False, ("wifi", "connected (externally)", "Home")))
     assert not SetupNetwork.online(_status(True, ("wifi", "connected", "emberos-setup")))
     assert not SetupNetwork.online(_status(False, ("ethernet", "connecting (getting IP configuration)", "Wired")))
+
+
+async def test_saved_network_in_range_keeps_the_radio() -> None:
+    """The reported case: flaky home Wi-Fi made the setup network take the radio every ~25 min."""
+    net, helper, clock = make()
+    helper.status = {**WIFI_DOWN, "saved_wifi": 1}
+    helper.saved = ["Home"]  # FakeHelper's scan always sees "Home"
+    for t in range(0, 3590, 10):
+        clock[0] = t
+        await net.step()
+    assert net.active is None and "hotspot_start" not in helper.calls and net.saved_visible
+    scans = helper.calls.count("wifi_scan")
+    assert 20 <= scans <= 30  # looked again every two minutes, not every ten seconds
+    clock[0] = 3600 + 10  # still failing after an hour (e.g. the router's password changed)
+    await net.step()
+    assert net.active is not None
+    helper.status = WIFI_UP
+    clock[0] = 3700
+    await net.step()
+    assert net.active is None and not net.saved_visible
+
+
+async def test_saved_network_out_of_range_opens_after_the_known_delay() -> None:
+    net, helper, clock = make()
+    helper.status = {**WIFI_DOWN, "saved_wifi": 1}
+    helper.saved = ["Old flat"]  # moved house: the saved network is not around
+    for t in range(0, 920, 10):
+        clock[0] = t
+        await net.step()
+    assert net.active is not None and not net.saved_visible

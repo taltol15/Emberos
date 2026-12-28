@@ -199,3 +199,15 @@ async def test_socket_roundtrip(tmp_path: Path) -> None:
     writer.close()
     assert reply["ok"] is (os.geteuid() == 0 or os.geteuid() in H.allowed_uids())
     await asyncio.wait_for(task, 10)  # exits when idle
+
+
+def test_wifi_saved_lists_ssids_not_passwords(tmp_path: Path) -> None:
+    run = FakeRun(
+        {
+            "NAME,TYPE": (0, "netplan-wlan0-Home:802-11-wireless\nemberos-setup:802-11-wireless\nWired:802-3-ethernet"),
+            "id netplan-wlan0-Home": (0, "Home\\:5G\n"),
+        }
+    )
+    h = make(tmp_path, run)
+    assert h.wifi_saved() == ["Home:5G"]  # the setup network itself is not a saved network
+    assert H.handle_request(h, b'{"cmd":"wifi_saved"}', 0, {0})["result"] == ["Home:5G"]

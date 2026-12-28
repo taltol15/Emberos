@@ -13,6 +13,14 @@ versioning: [SemVer](https://semver.org/).
   with the page address, or why it failed; after a failure the same setup network (same name
   and password) opens again at once, and the Wi-Fi profile that failed is removed (or the
   previously saved one restored) so NetworkManager does not keep retrying it.
+- Setup Wi-Fi on a device with a flaky Wi-Fi connection: the setup network opened again and
+  again (each time taking the radio for 10 minutes, so the device could not reconnect). It
+  now waits up to an hour while a saved network is in range.
+
+### Changed
+- The installer turns off Wi-Fi power saving through a NetworkManager drop-in
+  (`/etc/NetworkManager/conf.d/50-emberos-wifi.conf`, removed by the uninstaller); on a
+  Raspberry Pi it often makes the Wi-Fi drop every few minutes.
 
 ## [0.2.0] - 2026-12-28
 

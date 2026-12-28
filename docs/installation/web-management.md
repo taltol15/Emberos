@@ -58,7 +58,11 @@ minutes at the latest; after that time-out it opens again only after a restart.
 A device that already knows a Wi-Fi network (for example during a router outage, or after
 moving house) waits 15 minutes before it opens the setup network and closes it after 10
 minutes, so it can go back to trying the saved network; it may open it again later, each
-time with a new password. Turn the setup network off with `setup_wifi = false` in `[web]`;
+time with a new password. While a saved network is in range (the router is there but the
+connection keeps failing) it waits up to an hour instead, so a flaky connection is not made
+worse by the setup network taking the radio. The installer also turns off Wi-Fi power saving
+(`/etc/NetworkManager/conf.d/50-emberos-wifi.conf`), a common cause of a Raspberry Pi's
+Wi-Fi dropping every few minutes. Turn the setup network off with `setup_wifi = false` in `[web]`;
 `setup_wifi_after` sets the first-start delay (seconds).
 
 Not yet tested on hardware: whether the Pi's Wi-Fi needs a country setting before it can
