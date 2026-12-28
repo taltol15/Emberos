@@ -22,6 +22,7 @@ cp -a "$REPO/src" "$REPO/os" "$TMP/$NAME/"
 cp -a "$REPO/scripts/install" "$REPO/scripts/uninstall" "$REPO/scripts/diagnostics" "$TMP/$NAME/scripts/"
 cp "$REPO/LICENSE" "$REPO/THIRD_PARTY_NOTICES.md" "$REPO/README.md" "$REPO/CHANGELOG.md" "$TMP/$NAME/"
 cp -a "$REPO/docs/installation" "$TMP/$NAME/docs-installation"
+cp -a "$REPO/homeassistant" "$TMP/$NAME/homeassistant"
 rm -rf "$TMP/$NAME/os/image-builder"
 find "$TMP" -name '__pycache__' -prune -exec rm -rf {} +
 if [ -n "$SCENES" ]; then
