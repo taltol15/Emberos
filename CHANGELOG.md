@@ -5,6 +5,11 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-28
+
+First published preview (pre-release); 0.1.0 was prepared but never published.
+Release notes: docs/releases/v0.2.0.md.
+
 ### Added
 - Clock on the screen: off, always, or for a few seconds every few minutes (aligned to the
   wall clock). Date in English or Hebrew, 24- or 12-hour time, corner, size and opacity, set
@@ -15,7 +20,7 @@ versioning: [SemVer](https://semver.org/).
 
 ## [0.1.0] - 2026-12-19
 
-First public preview (pre-release). Release notes: docs/releases/v0.1.0.md.
+Prepared as the first preview but not published; its content ships in 0.2.0.
 
 ### Added (Phase 3, not yet verified on hardware)
 - `emberos-helper` (ADR-0010): socket-activated root helper with a fixed action list.

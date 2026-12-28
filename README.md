@@ -8,9 +8,9 @@ on your home network. No cloud, no account, no ads, no telemetry.
 
 [עברית](README.he.md)
 
-> **Status: early preview (0.1, pre-alpha).** Tested by the author on one Raspberry Pi 4
+> **Status: early preview (0.2, pre-alpha).** Tested by the author on one Raspberry Pi 4
 > Model B: playback (1080p30 H.264, hardware decoding) and the web page work. Newer features
-> (device settings, Wi-Fi setup, HTTPS, scene files, backup) pass automated tests and the
+> (device settings, Wi-Fi setup, HTTPS, scene files, backup, clock) pass automated tests and the
 > author's own use, but have not been through the full hardware test list
 > ([ROADMAP.md](ROADMAP.md)). There is no ready-made SD card image yet: you install EmberOS
 > on top of Raspberry Pi OS (about 15 minutes). Expect rough edges and please report them.
@@ -52,7 +52,7 @@ on your home network. No cloud, no account, no ads, no telemetry.
 - **Debian 13** for a PC (choose the small "netinst" installer):
   <https://www.debian.org/download>
 - **EmberOS** itself: this repository, or the installer tarball from
-  [Releases](https://github.com/taltol15/emberos/releases) (latest: 0.1.0, preview).
+  [Releases](https://github.com/taltol15/emberos/releases) (latest: 0.2.0, preview).
   A ready-made SD card image is planned but not available yet.
 
 ## Install on a Raspberry Pi 4
