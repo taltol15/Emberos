@@ -629,3 +629,20 @@ async def test_homeassistant_settings(tmp_path: Path) -> None:
         st, data = await env.req("GET", "/settings/backup")
         assert st == 200 and "broker-secret" not in json.dumps(data)
         assert any(e["event"] == "homeassistant" for e in env.state.db.audit_log())
+
+
+async def test_alert_test_and_settings(tmp_path: Path) -> None:
+    async with web_env(tmp_path) as env:
+        await env.setup()
+        st, data = await env.req("PUT", "/player/alerts", {"enabled": True, "language": "en"})
+        assert st == 200 and data["value"]["enabled"] and data["value"]["language"] == "en"
+        st, data = await env.req("PUT", "/player/alerts", {"enabled": "yes"})
+        assert st == 400
+        st, data = await env.req("POST", "/player/alert-test", {"level": "pre_alert"})
+        assert st == 200 and data["level"] == "pre_alert" and data["test"] is True
+        st, data = await env.req("POST", "/player/alert-test", {"level": "ok"})
+        assert st == 400
+        st, data = await env.req("GET", "/settings/backup")
+        assert data["player"]["alerts"]["enabled"] is True
+        st, data = await env.req("GET", "/status")
+        assert data["player"]["alert"]["level"] == "pre_alert" and data["player"]["alerts"]["language"] == "en"

@@ -69,6 +69,10 @@ checks were not reported, so they stay "Not run" until each is confirmed.
 | I-01 | On-screen info: weather from the Home Assistant blueprint shows on the TV in Hebrew and English and updates when the weather changes | Pass (owner report, 2026-12-28: "everything works" after being asked to try these steps) |
 | I-02 | On-screen info: a personal message set on the page and from Home Assistant shows on the TV, Hebrew text right to left | Pass (owner report, 2026-12-28: "everything works" after being asked to try these steps) |
 | I-03 | On-screen info: "fade" and "fade and move" look smooth on the TV and do not disturb the scene | Pass (owner report, 2026-12-28: "everything works" after being asked to try these steps) |
+| A-01 | Alerts: the test buttons show the early warning, the alert and "event ended" on the TV, readable from across the room, and disappear after 15 seconds | Not run |
+| A-02 | Alerts: with playback stopped, the test alert still shows on the TV | Not run |
+| A-03 | Alerts: an `alert` from Home Assistant (a real one, or published by hand to `emberos/<id>/alert/set`) turns the TV on over HDMI-CEC and mutes the scene; sound returns when it ends (test alerts mute but do not turn the TV on) | Not run |
+| A-04 | Alerts: a real state change of `sensor.oref_alert` reaches the TV through the blueprint within a few seconds | Not run |
 
 ## Ideas for later versions (not started)
 

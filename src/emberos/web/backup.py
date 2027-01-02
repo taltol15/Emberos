@@ -1,7 +1,8 @@
 """Settings backup: a small JSON document that can be restored on this or another device.
 
 What is included: the weekly schedule, the player settings (volume, mute, picture fit,
-selected scene, on-screen clock) and, for information and optional restore, the device name and time zone.
+selected scene, on-screen clock, alert settings) and, for information and optional
+restore, the device name and time zone.
 
 What is never included: the admin password hash, sessions, the audit log, Wi-Fi passwords
 or any file path. Scenes travel separately as ``.emberscene`` packages.
@@ -18,6 +19,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from .. import __version__
+from ..alerts import AlertError, parse_alert_settings
 from ..clock import ClockError, parse_clock
 from ..config import SCENE_ID_RE
 from . import scheduler
@@ -26,7 +28,7 @@ FORMAT = "emberos.settings"
 FORMAT_VERSION = 1
 FITS = ("fit", "fill", "stretch")
 _TOP_KEYS = {"format", "format_version", "created", "emberos_version", "schedule", "player", "device"}
-_PLAYER_KEYS = {"volume", "muted", "fit", "scene", "clock"}
+_PLAYER_KEYS = {"volume", "muted", "fit", "scene", "clock", "alerts"}
 _DEVICE_KEYS = {"hostname", "timezone"}
 _HOSTNAME_RE = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
 _TZ_RE = re.compile(r"^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+){0,2}$")
@@ -61,6 +63,8 @@ def build_backup(
             player["scene"] = user["active_scene"]
         if isinstance(user.get("clock"), dict):
             player["clock"] = user["clock"]
+        if isinstance(user.get("alerts"), dict):
+            player["alerts"] = user["alerts"]
         out["player"] = player
     if device:
         out["device"] = {k: device[k] for k in ("hostname", "timezone") if isinstance(device.get(k), str)}
@@ -116,6 +120,11 @@ def parse_backup(raw: Any) -> Restore:
                 out.player["clock"] = parse_clock(p["clock"]).to_json()
             except ClockError as exc:
                 raise BackupError(f"player.clock: {exc}") from exc
+        if p.get("alerts") is not None:
+            try:
+                out.player["alerts"] = parse_alert_settings(p["alerts"]).to_json()
+            except AlertError as exc:
+                raise BackupError(f"player.alerts: {exc}") from exc
     if "device" in data:
         d = _only(data["device"], _DEVICE_KEYS, "device")
         host = d.get("hostname")

@@ -162,6 +162,7 @@ class FakePlayer:
         self.clock = "off"
         self.message = ""
         self.weather: Any = None
+        self.alerts: list[Any] = []
         self.cec = True
         self.scenes = [{"id": "fire", "name": "Fireplace"}, {"id": "rain", "name": "Rain"}]
 
@@ -189,6 +190,8 @@ class FakePlayer:
             change = args["clock"] if args else {}
             self.clock = change.get("mode", self.clock)
             self.message = change.get("message", self.message)
+        elif cmd == "alert":
+            self.alerts.append(args["alert"] if args else None)
         elif cmd == "weather":
             self.weather = args["weather"] if args else None
         return {"ok": True}
@@ -290,6 +293,17 @@ async def test_bridge_end_to_end(tmp_path: Path) -> None:
             await ha.publish(f"emberos/{node}/weather/set", "not json")
             await asyncio.sleep(0.3)
             assert player.weather["condition"] == "rainy"
+
+            # Home Front Command alert levels, as a word or as JSON; not held back by the rate limit
+            for _ in range(15):
+                await ha.publish(f"emberos/{node}/mute/set", "OFF")
+            await ha.publish(f"emberos/{node}/alert/set", "alert")
+            await ha.publish(f"emberos/{node}/alert/set", '{"level": "end"}')
+            for _ in range(60):
+                if len(player.alerts) == 2:
+                    break
+                await asyncio.sleep(0.05)
+            assert player.alerts == ["alert", {"level": "end"}]
 
             # anything else is ignored: unknown control, bad values, other topics, oversized payloads
             before = list(player.calls)

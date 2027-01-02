@@ -350,9 +350,22 @@ async def player_setting(request: web.Request) -> web.Response:
         result = await call_player(request, "fit", {"fit": data.get("fit")})
     elif what == "clock":
         result = await call_player(request, "clock", {"clock": data})
+    elif what == "alerts":
+        result = await call_player(request, "alerts", {"alerts": data})
     else:
         raise ApiError(404, "not_found", "unknown setting")
     return web.json_response({"ok": True, "value": result})
+
+
+async def alert_test(request: web.Request) -> web.Response:
+    """Show a Home Front Command alert level for a few seconds, to see how it looks."""
+    data = await json_body(request)
+    level = data.get("level", "alert")
+    if level not in ("pre_alert", "alert", "end"):
+        raise ApiError(400, "invalid_argument", "level must be pre_alert, alert or end")
+    result = await call_player(request, "alert", {"alert": level, "test": True})
+    st(request).db.audit("alert_test", level)
+    return web.json_response(result)
 
 
 async def display_power(request: web.Request) -> web.Response:
@@ -970,6 +983,7 @@ async def settings_restore(request: web.Request) -> web.Response:
         ("muted", "mute", {"muted": plan.player.get("muted")}),
         ("fit", "fit", {"fit": plan.player.get("fit")}),
         ("clock", "clock", {"clock": plan.player.get("clock")}),
+        ("alerts", "alerts", {"alerts": plan.player.get("alerts")}),
     ]
     for key, cmd, args in player_cmds:
         if key not in plan.player:
@@ -1107,6 +1121,7 @@ def create_app(state: WebState) -> web.Application:
     r.add_post("/api/v1/auth/logout", auth_logout)
     r.add_post("/api/v1/auth/password", auth_password)
     r.add_get("/api/v1/status", status)
+    r.add_post("/api/v1/player/alert-test", alert_test)
     r.add_post("/api/v1/player/{action}", player_action)
     r.add_put("/api/v1/player/{setting}", player_setting)
     r.add_post("/api/v1/display/{power}", display_power)

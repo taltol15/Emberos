@@ -11,6 +11,7 @@ Topics (``<node>`` is a random id kept in the settings, e.g. ``emberos_1a2b3c4d`
     emberos/<node>/state                JSON with every value (retained)
     emberos/<node>/<control>/set        commands from Home Assistant
     emberos/<node>/weather/set          weather for the screen: {"condition", "temperature", "unit"}
+    emberos/<node>/alert/set            Home Front Command alert level: ok, pre_alert, alert, end
     <prefix>/<component>/<node>/<control>/config   discovery (retained)
 
 Security: the broker must be on the local network (checked here, and the web service's
@@ -307,7 +308,7 @@ class Bridge:
         if not topic.startswith(base + "/") or not topic.endswith("/set"):
             return False
         key = topic[len(base) + 1 : -4]
-        if not self._allow():
+        if key != "alert" and not self._allow():  # an alert is never dropped by the rate limit
             log.warning("too many commands from Home Assistant; ignoring %s", key)
             return False
         if key == "fire" and text in ("ON", "OFF"):
@@ -329,6 +330,12 @@ class Bridge:
             await self.player("clock", {"clock": {"mode": text}})
         elif key == "message":
             await self.player("clock", {"clock": {"message": text[:MESSAGE_MAX]}})
+        elif key == "alert":
+            try:
+                alert: Any = json.loads(text) if text.startswith("{") else text
+            except ValueError:
+                return False
+            await self.player("alert", {"alert": alert})
         elif key == "weather":
             try:
                 weather = json.loads(text) if text not in ("", "null", "none") else None

@@ -52,6 +52,8 @@ class ControlServer:
             "overlay": lambda a: self.sup.cmd_overlay(a.get("text")),
             "clock": lambda a: self.sup.cmd_clock(a.get("clock")),
             "weather": lambda a: self.sup.cmd_weather(a.get("weather")),
+            "alert": lambda a: self.sup.cmd_alert(a.get("alert"), test=a.get("test") is True),
+            "alerts": lambda a: self.sup.cmd_alerts(a.get("alerts")),
             "display": lambda a: self.sup.cmd_display(a.get("power")),
             "system": lambda a: self.sup.cmd_system(),
         }

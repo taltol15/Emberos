@@ -26,6 +26,7 @@ from enum import StrEnum
 from typing import Any
 
 from . import __version__
+from . import alerts as haalerts
 from . import clock as wallclock
 from .config import VIDEO_FITS, Config
 from .display import Connector, cec, display_signature, select_output
@@ -127,6 +128,15 @@ class Supervisor:
         self._clock_position: str | None = None
         self.fade_step = 0.08  # seconds between the steps of a fade
         self.weather: wallclock.Weather | None = None  # from Home Assistant
+        self.time_now: Callable[[], float] = time.time
+        # Home Front Command alert (from Home Assistant), see alerts.py
+        self.alert_level = "ok"
+        self.alert_at = 0.0  # time_now() when the level was last sent
+        self.alert_test = False
+        self._alert_drawn: Any = None
+        self._alert_backend: PlayerBackend | None = None
+        self._alert_muted = False
+        self._bg: set[asyncio.Task[Any]] = set()
         self.last_power_request: dict[str, Any] | None = None
 
     # -- helpers -----------------------------------------------------------
@@ -226,6 +236,9 @@ class Supervisor:
 
     async def run(self) -> None:
         self.user = self.store.load()
+        if self.user.weather is not None:
+            with contextlib.suppress(wallclock.ClockError):
+                self.weather = wallclock.weather_from_state(self.user.weather)
         if self.user.active_scene is None:
             self.user.active_scene = self.cfg.scenes.default
         self.library.refresh()
@@ -279,10 +292,14 @@ class Supervisor:
         while not self._stopping:
             now = self.wall()
             try:
+                await self.refresh_alert()
+            except Exception:
+                log.exception("cannot draw the alert")
+            try:
                 await self.refresh_clock(now)
             except Exception:
                 log.exception("cannot draw the clock")
-            wait = wallclock.seconds_until_change(self.clock_settings, now)
+            wait = min(wallclock.seconds_until_change(self.clock_settings, now), self._alert_remaining())
             try:
                 await asyncio.wait_for(self._clock_wake.wait(), timeout=wait + 0.05)
             except TimeoutError:
@@ -301,6 +318,7 @@ class Supervisor:
         weather = wallclock.weather_line(self.weather, s.language, time.time()) if s.show_weather else None
         show = (
             self.state in (PlayerState.PLAYING, PlayerState.PAUSED)
+            and self.active_alert() != "alert"  # the alert covers the whole screen
             and wallclock.visible(s, now)
             and bool(wallclock.info_lines(s, now, weather))
         )
@@ -351,15 +369,112 @@ class Supervisor:
                 await asyncio.sleep(self.fade_step)
         return True
 
+    # -- Home Front Command alerts (assistance only) -------------------------
+
+    @property
+    def alert_settings(self) -> haalerts.AlertSettings:
+        if self.user.alerts is None:
+            return haalerts.AlertSettings()
+        try:
+            return haalerts.parse_alert_settings(self.user.alerts)
+        except haalerts.AlertError:
+            return haalerts.AlertSettings()
+
+    def active_alert(self) -> str | None:
+        """The level to show now, or None (turned off, ``ok``, or expired)."""
+        if self.alert_level == "ok" or not (self.alert_settings.enabled or self.alert_test):
+            return None
+        age = self.time_now() - self.alert_at
+        limit = haalerts.TEST_SECONDS if self.alert_test else haalerts.MAX_AGE[self.alert_level]
+        return self.alert_level if age < limit else None
+
+    def _alert_remaining(self) -> float:
+        if self.active_alert() is None:
+            return 60.0
+        limit = haalerts.TEST_SECONDS if self.alert_test else haalerts.MAX_AGE[self.alert_level]
+        return max(0.05, limit - (self.time_now() - self.alert_at))
+
+    async def refresh_alert(self) -> None:
+        """Draw or remove the alert layer; mute the scene during an alert if asked."""
+        backend = self.backend
+        if backend is None or not backend.is_running():
+            self._alert_drawn, self._alert_backend = None, None
+            return
+        settings = self.alert_settings
+        level = self.active_alert()
+        mute = level == "alert" and settings.mute
+        if mute != self._alert_muted:
+            self._alert_muted = mute
+            async with self._lock:
+                if self.backend is backend:
+                    with contextlib.suppress(PlayerError):
+                        await backend.set_muted(self.user.muted or mute)
+        want = (level, settings.language, self.alert_test) if level else None
+        if backend is self._alert_backend and want == self._alert_drawn:
+            return
+        test = self.alert_test
+        render = (lambda res_x: haalerts.alert_ass(level, settings.language, res_x, test=test)) if level else None
+        async with self._lock:
+            if self.backend is not backend:
+                return
+            try:
+                await backend.set_alert(render)
+            except PlayerError as exc:
+                log.warning("cannot draw the alert: %s", exc)
+                return
+        self._alert_drawn, self._alert_backend = want, backend
+
+    async def cmd_alert(self, raw: Any, test: bool = False) -> dict[str, Any]:
+        """Alert level from Home Assistant (``test``: a short test from the page)."""
+        try:
+            level = haalerts.parse_alert(raw)
+        except haalerts.AlertError as exc:
+            raise CommandError("invalid_argument", str(exc)) from exc
+        if not test and not self.alert_settings.enabled:
+            level = "ok"  # turned off: remember nothing
+        before = self.active_alert()
+        if level == "ok" and before == "end" and not self.alert_test:
+            return self.alert_status()  # "the event has ended" stays for its few minutes
+        self.alert_level, self.alert_at, self.alert_test = level, self.time_now(), test
+        now_level = self.active_alert()
+        if now_level != before and now_level in ("pre_alert", "alert", "end"):
+            self._event("alert", f"Home Front Command {now_level}{' (test)' if test else ''}")
+        if now_level == "alert" and before != "alert" and self.alert_settings.tv_on and not test:
+            task = asyncio.create_task(self.cmd_display("on"))  # best effort, do not wait for CEC
+            self._bg.add(task)
+            task.add_done_callback(self._bg.discard)
+        self._clock_wake.set()
+        return self.alert_status()
+
+    async def cmd_alerts(self, raw: Any) -> dict[str, Any]:
+        """Return the alert settings; with an object, change them first."""
+        if raw is not None:
+            try:
+                new = haalerts.parse_alert_settings(raw, self.alert_settings)
+            except haalerts.AlertError as exc:
+                raise CommandError("invalid_argument", str(exc)) from exc
+            async with self._lock:
+                self.user.alerts = new.to_json()
+                self._mark_dirty()
+            self._clock_wake.set()
+        return self.alert_settings.to_json()
+
+    def alert_status(self) -> dict[str, Any]:
+        return {"level": self.active_alert() or "ok", "test": self.alert_test and self.active_alert() is not None,
+                "since": round(self.alert_at, 1) if self.alert_at else None}  # fmt: skip
+
     async def cmd_weather(self, raw: Any) -> dict[str, Any] | None:
         """Weather for the info layer (from Home Assistant); ``None`` clears it."""
         if raw is None:
             self.weather = None
         else:
             try:
-                self.weather = wallclock.parse_weather(raw, time.time())
+                self.weather = wallclock.parse_weather(raw, self.time_now())
             except wallclock.ClockError as exc:
                 raise CommandError("invalid_argument", str(exc)) from exc
+        async with self._lock:
+            self.user.weather = self.weather.to_state() if self.weather else None
+            self._mark_dirty()
         self._clock_wake.set()
         return self.weather.to_json(time.time()) if self.weather else None
 
@@ -467,7 +582,7 @@ class Supervisor:
         )
         try:
             await backend.set_volume(self.user.volume)
-            await backend.set_muted(self.user.muted)
+            await backend.set_muted(self.user.muted or self._alert_muted)
             await backend.set_fit(self.user.video_fit or self.cfg.player.video_fit)
             await backend.load(media)
             await backend.set_paused(self.user.paused)
@@ -497,6 +612,7 @@ class Supervisor:
             except PlayerError as exc:
                 log.warning("cannot show overlay: %s", exc)
         self._clock_backend = None  # redraw the clock after every load
+        self._alert_backend = None
         self._clock_wake.set()
         if scene.synthetic:
             self.warnings.add("synthetic_test_scene")
@@ -739,6 +855,8 @@ class Supervisor:
             "overlay": self.overlay_text,
             "clock": self.clock_settings.to_json(),
             "weather": self.weather.to_json(time.time()) if self.weather else None,
+            "alert": self.alert_status(),
+            "alerts": self.alert_settings.to_json(),
             "health": {
                 "consecutive_failures": self.consecutive_failures,
                 "recent_failures": len(self.failures),

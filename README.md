@@ -32,6 +32,8 @@ on your home network. No cloud, no account, no ads, no telemetry.
   on the TV.
 - **Home Assistant** (optional): the device appears in Home Assistant by itself (MQTT), for
   automations and control from outside the home through Home Assistant.
+- **Home Front Command alerts** (Israel, optional, assistance only): early warning, alert
+  and "event ended" on the TV, through Home Assistant.
 - **HTTPS** with a certificate unique to each device.
 - **Share scenes** as `.emberscene` files; settings backup and restore; storage view.
 - **Private by design**: works only on the local network, no default password (first setup

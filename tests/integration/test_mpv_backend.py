@@ -182,5 +182,13 @@ async def test_clock_layer_on_real_mpv(tmp_path: Path, tiny_video: Path) -> None
         assert await b.get("osd-level") == 1  # the clock keeps the OSD on
         await b.set_clock(None)
         assert await b.get("osd-level") == 0
+        # Home Front Command alert layer: accepted by mpv (z order, several events), also when stopped
+        from emberos.alerts import alert_ass
+
+        await b.stop_playback()
+        await b.set_alert(lambda res_x: alert_ass("alert", "he", res_x))
+        assert await b.get("osd-level") == 1 and await b.get("force-window") is True
+        await b.set_alert(None)
+        assert await b.get("osd-level") == 0 and await b.get("force-window") is False
     finally:
         await b.terminate()

@@ -746,6 +746,7 @@ function systemView() {
     h("h2", { text: t("clock_title") }), clockSection(),
     h("h2", { text: "Wi-Fi" }), wifiSection(),
     h("h2", { text: "Home Assistant" }), haSection(),
+    h("h2", { text: t("alerts_title") }), alertsSection(),
     h("h2", { text: t("storage_title") }), storageSection(),
     h("h2", { text: t("backup_title") }), backupSection(),
     h("h2", { text: t("security") }), httpsSection(), h("section", { class: "card" }, form),
@@ -753,6 +754,52 @@ function systemView() {
     h("section", { class: "card row" }, restart, logout),
     h("h2", { text: t("activity") }), h("section", { class: "card" }, log));
   return root;
+}
+
+// ------------------------------------------------------------------ Home Front Command alerts
+
+function alertsSection() {
+  const box = h("section", { class: "card" }, h("p", { class: "muted", text: t("loading") }));
+  let a = null;
+  const send = async (patch) => {
+    try { a = await api("PUT", "/player/alerts", patch).then((r) => r.value); render(); } catch (e) { toast(errText(e), true); render(); }
+  };
+  function check(key, labelKey) {
+    return h("label", { class: "check" },
+      h("input", { type: "checkbox", checked: a[key], onchange: (e) => send({ [key]: e.target.checked }) }), t(labelKey));
+  }
+  const test = (level) => h("button", {
+    text: t(`alerts_test_${level}`),
+    onclick: async () => { try { await api("POST", "/player/alert-test", { level }); toast(t("alerts_test_sent")); } catch (e) { toast(errText(e), true); } },
+  });
+  function render() {
+    if (!a) return;
+    const lang = h("select", { onchange: (e) => send({ language: e.target.value }) },
+      h("option", { value: "he", text: "עברית" }), h("option", { value: "en", text: "English" }));
+    lang.value = a.language;
+    box.replaceChildren(
+      h("p", { class: "note", text: t("alerts_disclaimer") }),
+      check("enabled", "alerts_enable"),
+      check("mute", "alerts_mute"),
+      check("tv_on", "alerts_tv_on"),
+      h("label", { text: t("alerts_language") }), lang,
+      h("div", { class: "hint", text: t("alerts_how") }),
+      h("label", { text: t("alerts_test") }),
+      h("div", { class: "row" }, test("pre_alert"), test("alert"), test("end")),
+    );
+  }
+  (async () => {
+    try {
+      const st = await api("GET", "/status");
+      if (!st.player || st.player.available === false || !st.player.alerts) {
+        box.replaceChildren(h("p", { class: "muted", text: t("clock_unavailable") }));
+        return;
+      }
+      a = st.player.alerts;
+      render();
+    } catch (e) { box.replaceChildren(h("p", { class: "error", text: errText(e) })); }
+  })();
+  return box;
 }
 
 // ------------------------------------------------------------------ Home Assistant

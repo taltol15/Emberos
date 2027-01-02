@@ -30,6 +30,7 @@ class FakeBackend(PlayerBackend):
         self.overlay: str | None = None
         self.clock: str | None = None
         self.clock_history: list[str | None] = []
+        self.alert: str | None = None
         self.fail_start = 0  # number of upcoming start() calls that fail
         self.fail_paths: set[Path] = set()
         self.hang_probe = False
@@ -109,6 +110,10 @@ class FakeBackend(PlayerBackend):
         self._require()
         self.clock = render(1280) if render else None
         self.clock_history.append(self.clock)
+
+    async def set_alert(self, render: Callable[[int], str] | None) -> None:
+        self._require()
+        self.alert = render(1280) if render else None
 
     async def probe(self) -> PlaybackProbe:
         self._require()

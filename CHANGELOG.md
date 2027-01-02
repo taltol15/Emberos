@@ -5,6 +5,19 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Home Front Command (Pikud HaOref) alerts on the TV, **assistance only** and off by
+  default: early warning (orange band), alert (the whole screen red, optionally muting the
+  scene and turning the TV on over HDMI-CEC) and "the event has ended" (green band), in
+  Hebrew or English, with a note on the screen to follow the official alerts. The state
+  comes from Home Assistant (community integration `oref_alert` and a new blueprint);
+  EmberOS fetches nothing itself. Levels that are not repeated expire. Test buttons on the
+  System page.
+
+### Fixed
+- The last weather from Home Assistant is kept across restarts of the player (it was lost
+  until the next update from Home Assistant, up to 30 minutes).
+
 ## [0.3.0] - 2026-12-28
 
 ### Added

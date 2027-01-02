@@ -44,6 +44,7 @@ _PROBE_PROPS = (
 
 OVERLAY_ID = 1
 CLOCK_ID = 2
+ALERT_ID = 3  # drawn last, above the caption and the clock
 
 
 def overlay_ass(text: str) -> str:
@@ -386,6 +387,32 @@ class MpvBackend(PlayerBackend):
                 "format": "ass-events",
                 "res_x": res_x,
                 "res_y": 720,
+                "data": render(res_x),
+            }
+        )
+
+    async def set_alert(self, render: Callable[[int], str] | None) -> None:
+        if render is None:
+            self._layers.discard(ALERT_ID)
+            await self.command({"name": "osd-overlay", "id": ALERT_ID, "format": "none", "data": ""})
+            await self._osd_level()
+            with contextlib.suppress(PlayerError):
+                await self.set("force-window", False)
+            return
+        # with no video loaded (playback stopped) mpv draws nothing; a window makes the OSD visible
+        with contextlib.suppress(PlayerError):
+            await self.set("force-window", True)
+        res_x = osd_res_x(await self.get("osd-dimensions"))
+        self._layers.add(ALERT_ID)
+        await self._osd_level()
+        await self.command(
+            {
+                "name": "osd-overlay",
+                "id": ALERT_ID,
+                "format": "ass-events",
+                "res_x": res_x,
+                "res_y": 720,
+                "z": 10,
                 "data": render(res_x),
             }
         )

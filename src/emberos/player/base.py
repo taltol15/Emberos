@@ -97,6 +97,13 @@ class PlayerBackend(abc.ABC):
         """
 
     @abc.abstractmethod
+    async def set_alert(self, render: Callable[[int], str] | None) -> None:
+        """Draw a Home Front Command alert above everything (None removes it).
+
+        Same ``render(res_x)`` contract as ``set_clock``. Shown even while playback is stopped.
+        """
+
+    @abc.abstractmethod
     async def probe(self) -> PlaybackProbe:
         """Sample playback state. Raises PlayerError if the player does not answer."""
 

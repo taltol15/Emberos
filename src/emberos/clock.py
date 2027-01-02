@@ -164,6 +164,10 @@ class Weather:
     unit: str  # "°C" or "°F"
     received: float  # time.time() when it arrived
 
+    def to_state(self) -> dict[str, Any]:
+        return {"condition": self.condition, "temperature": self.temperature, "unit": self.unit,
+                "received": self.received}  # fmt: skip
+
     def to_json(self, now: float) -> dict[str, Any]:
         return {
             "condition": self.condition,
@@ -171,6 +175,16 @@ class Weather:
             "unit": self.unit,
             "age_seconds": round(max(0.0, now - self.received)),
         }
+
+
+def weather_from_state(raw: Any) -> Weather:
+    """Weather as saved in the player's state file (``to_state``)."""
+    if not isinstance(raw, dict):
+        raise ClockError("weather must be an object")
+    received = raw.get("received")
+    if isinstance(received, bool) or not isinstance(received, int | float):
+        raise ClockError("weather needs the time it was received")
+    return parse_weather({k: v for k, v in raw.items() if k != "received"}, float(received))
 
 
 def parse_weather(raw: Any, received: float) -> Weather:

@@ -16,7 +16,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from .clock import ClockError, parse_clock
+from .alerts import AlertError, parse_alert_settings
+from .clock import ClockError, parse_clock, weather_from_state
 from .config import SCENE_ID_RE
 
 log = logging.getLogger(__name__)
@@ -33,6 +34,8 @@ class UserState:
     active_scene: str | None = None
     video_fit: str | None = None
     clock: dict[str, Any] | None = None  # on-screen clock settings, see clock.py
+    alerts: dict[str, Any] | None = None  # Home Front Command alert settings, see alerts.py
+    weather: dict[str, Any] | None = None  # last weather from Home Assistant, kept across restarts
 
 
 def atomic_write_bytes(path: Path, data: bytes, mode: int = 0o640) -> None:
@@ -80,6 +83,18 @@ def _coerce(raw: Any, default_volume: int) -> UserState:
             st.clock = parse_clock(clock).to_json()
         except ClockError as exc:
             log.warning("ignoring invalid clock settings in state: %s", exc)
+    alerts = raw.get("alerts")
+    if alerts is not None:
+        try:
+            st.alerts = parse_alert_settings(alerts).to_json()
+        except AlertError as exc:
+            log.warning("ignoring invalid alert settings in state: %s", exc)
+    weather = raw.get("weather")
+    if weather is not None:
+        try:
+            st.weather = weather_from_state(weather).to_state()
+        except ClockError:
+            pass
     return st
 
 

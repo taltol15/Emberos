@@ -63,6 +63,44 @@ weather condition such as `sunny`, `cloudy`, `rainy`, `snowy`).
 Automation idea: set the **Message** text entity from an automation, for example
 "Happy birthday!" on a date, or a reminder at a set time.
 
+If the weather does not show: open the automation's **Traces** in Home Assistant to see
+whether it ran; in Settings → Devices & services → MQTT → Configure, listen to
+`emberos/#` and run the automation by hand to see the message; check that the device id
+matches the page exactly. The last weather is kept across restarts of the device.
+
+## Home Front Command alerts (Israel, assistance only)
+
+> **Assistance only.** Alerts reach the TV through a community integration, Home
+> Assistant, your network and the device, and any of them can fail or be late. Always
+> follow the official Home Front Command alerts (app, sirens, radio). EmberOS has no
+> connection to the Home Front Command.
+
+EmberOS can show Home Front Command (Pikud HaOref) alerts for your area on the TV:
+
+| Level | On the TV |
+|---|---|
+| Early warning (`pre_alert`) | Orange band at the top: alerts are expected soon |
+| Alert (`alert`) | The whole screen red: go to the protected space. Optionally mutes the scene and turns the TV on (HDMI-CEC) |
+| Event ended (`end`) | Green band for 10 minutes |
+
+Set up:
+1. Install the community integration **oref_alert** (HACS, `amitfin/oref_alert`) and choose
+   your areas in it. It provides `sensor.oref_alert` (`ok` / `pre_alert` / `alert`) and
+   `event.oref_alert` (`pre_alert` / `alert` / `end`).
+2. Import the blueprint
+   [`homeassistant/blueprints/automation/emberos_oref_alert.yaml`](../../homeassistant/blueprints/automation/emberos_oref_alert.yaml)
+   and create an automation from it with those two entities and the EmberOS device id.
+3. On the EmberOS page, System → Home Front Command alerts, turn on **Show alerts on the
+   TV** and choose whether to mute the scene and turn the TV on. The test buttons show each
+   level on the TV for 15 seconds.
+
+How it behaves: the blueprint repeats the current state every 5 minutes. An alert or an
+early warning that is not repeated disappears after 30 minutes, so a lost connection
+cannot leave it on the screen. While alerts are turned off, EmberOS ignores them. The
+alert is drawn even while playback is stopped (not yet checked on a Raspberry Pi).
+Anyone who can publish to the device's topics on your broker could show a false alert:
+set access rules on the broker if other people or devices use it.
+
 ## Control from outside the home
 Use Home Assistant's own remote access (Home Assistant Cloud, or your own setup). Nothing
 needs to be opened on your router for EmberOS.

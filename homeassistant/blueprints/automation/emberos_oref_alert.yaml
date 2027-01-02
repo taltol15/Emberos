@@ -1,0 +1,75 @@
+# Sends Home Front Command (Pikud HaOref) alert states to an EmberOS device, which shows
+# them on the TV. ASSISTANCE ONLY: this chain (the integration, Home Assistant, your
+# network, the device) can fail or be late. Always follow the official Home Front Command
+# alerts (app, sirens, radio). EmberOS has no connection to the Home Front Command.
+#
+# Needs the community integration "oref_alert" (HACS: amitfin/oref_alert), which provides
+# sensor.oref_alert (ok / pre_alert / alert) and event.oref_alert (pre_alert / alert / end),
+# and the EmberOS Home Assistant connection (MQTT). Turn the alerts on in EmberOS under
+# System -> Home Front Command alerts.
+blueprint:
+  name: EmberOS Home Front Command alerts on the TV (assistance only)
+  description: >-
+    Shows early warnings, alerts and "the event has ended" from the oref_alert integration
+    on an EmberOS TV. Assistance only; always follow the official alerts.
+  domain: automation
+  source_url: https://github.com/taltol15/emberos/blob/main/homeassistant/blueprints/automation/emberos_oref_alert.yaml
+  input:
+    alert_sensor:
+      name: Alert state sensor
+      description: The oref_alert sensor with the states ok, pre_alert and alert (usually sensor.oref_alert).
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+    alert_event:
+      name: Alert event entity
+      description: The oref_alert event entity (usually event.oref_alert), used for "the event has ended".
+      selector:
+        entity:
+          filter:
+            - domain: event
+    device_id:
+      name: EmberOS device id
+      description: Shown on the EmberOS page under System -> Home Assistant, for example emberos_1a2b3c4d.
+      selector:
+        text:
+
+mode: queued
+max: 10
+
+trigger:
+  - platform: state
+    entity_id: !input alert_sensor
+    id: state
+  - platform: state
+    entity_id: !input alert_event
+    id: event
+  # repeat the current state, so EmberOS can tell a live alert from a lost connection
+  - platform: time_pattern
+    minutes: "/5"
+    id: repeat
+  - platform: homeassistant
+    event: start
+    id: repeat
+
+variables:
+  sensor: !input alert_sensor
+  event_entity: !input alert_event
+  node: !input device_id
+  level: >-
+    {% if trigger.id == 'event' and state_attr(event_entity, 'event_type') == 'end' %}end
+    {%- elif states(sensor) in ['pre_alert', 'alert'] %}{{ states(sensor) }}
+    {%- elif trigger.id == 'event' %}skip
+    {%- else %}ok{% endif %}
+
+condition:
+  - condition: template
+    value_template: "{{ level != 'skip' }}"
+
+action:
+  - service: mqtt.publish
+    data:
+      topic: "emberos/{{ node }}/alert/set"
+      # EmberOS keeps "end" on the screen for a few minutes even when "ok" follows
+      payload: "{{ level }}"

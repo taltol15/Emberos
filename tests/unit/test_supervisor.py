@@ -437,3 +437,77 @@ async def test_weather_message_and_effects(h: Harness) -> None:
     h.backend.clock_history.clear()
     await h.sup.refresh_clock(start + timedelta(seconds=20))
     assert len(h.backend.clock_history) == 6 and h.backend.clock_history[-1] is None
+
+
+async def test_home_front_command_alerts(h: Harness) -> None:
+    from datetime import UTC, datetime
+
+    now = datetime(2026, 12, 27, 19, 15, 2, tzinfo=UTC)
+    t = [1000.0]
+    h.sup.wall = lambda: now
+    h.sup.time_now = lambda: t[0]
+    await h.boot()
+    await h.sup.cmd_clock({"mode": "always"})
+
+    # turned off (the default): an alert from Home Assistant is ignored
+    assert (await h.sup.cmd_alert("alert"))["level"] == "ok"
+    await h.sup.refresh_alert()
+    assert h.backend.alert is None
+
+    # a test from the page works even while turned off, and ends by itself
+    await h.sup.cmd_alert("alert", test=True)
+    await h.sup.refresh_alert()
+    assert h.backend.alert is not None and "בדיקה" in h.backend.alert
+    t[0] += 16
+    await h.sup.refresh_alert()
+    assert h.backend.alert is None
+
+    await h.sup.cmd_alerts({"enabled": True})
+    await h.sup.cmd_alert("pre_alert")
+    await h.sup.refresh_alert()
+    await h.sup.refresh_clock(now)
+    assert "התרעה מקדימה" in (h.backend.alert or "") and h.backend.clock is not None  # a band: clock stays
+    assert not h.backend.muted
+
+    await h.sup.cmd_alert("alert")
+    await h.sup.refresh_alert()
+    await h.sup.refresh_clock(now)
+    assert "היכנסו למרחב המוגן" in (h.backend.alert or "")
+    assert h.backend.muted and not h.sup.user.muted  # muted for the alert, the saved setting is kept
+    assert h.backend.clock is None  # the alert covers the screen
+    assert h.sup.status()["alert"]["level"] == "alert"
+
+    # the scene reloads during the alert (for example after a crash): still muted
+    h.backend.crash()
+    await h.run_for(10)
+    await h.sup.refresh_alert()
+    assert h.backend.muted and h.backend.alert is not None
+
+    await h.sup.cmd_alert("end")
+    await h.sup.refresh_alert()
+    assert "האירוע הסתיים" in (h.backend.alert or "") and not h.backend.muted
+    await h.sup.cmd_alert("ok")  # the repeated "ok" does not cut "end" short
+    await h.sup.refresh_alert()
+    assert h.backend.alert is not None
+    t[0] += 11 * 60
+    await h.sup.refresh_alert()
+    assert h.backend.alert is None  # "end" shows for a few minutes
+
+    # an alert that is not repeated (Home Assistant gone) does not stay forever
+    await h.sup.cmd_alert("alert")
+    t[0] += 31 * 60
+    await h.sup.refresh_alert()
+    assert h.backend.alert is None and not h.backend.muted
+
+    with pytest.raises(CommandError):
+        await h.sup.cmd_alert("siren")
+    h.sup._flush_state(force=True)
+    assert h.store.load().alerts == h.sup.alert_settings.to_json()
+
+
+async def test_weather_is_kept_across_restarts(h: Harness) -> None:
+    await h.boot()
+    await h.sup.cmd_weather({"condition": "sunny", "temperature": 25, "unit": "°C"})
+    h.sup._flush_state(force=True)
+    saved = h.store.load()
+    assert saved.weather is not None and saved.weather["condition"] == "sunny" and "received" in saved.weather
