@@ -67,6 +67,8 @@ If the weather does not show: open the automation's **Traces** in Home Assistant
 whether it ran; in Settings → Devices & services → MQTT → Configure, listen to
 `emberos/#` and run the automation by hand to see the message; check that the device id
 matches the page exactly. The last weather is kept across restarts of the device.
+On the device, `journalctl -u emberos-web --since today | grep -iE "weather|alert"` shows
+each weather and alert message that arrived, and any that was refused.
 
 ## Home Front Command alerts (Israel, assistance only)
 

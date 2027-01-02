@@ -22,6 +22,7 @@ password is stored in the web service's database and is never sent back to the p
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import contextlib
 import ipaddress
@@ -54,6 +55,23 @@ _NODE_RE = re.compile(r"^emberos_[0-9a-f]{8}$")
 
 class SettingsError(ValueError):
     pass
+
+
+def parse_object(text: str) -> dict[str, Any] | None:
+    """A JSON object, or the Python-style form Home Assistant can send.
+
+    A template such as ``{{ {...} | to_json }}`` in an automation is turned back into a
+    dictionary by Home Assistant and published as ``{'condition': 'sunny', ...}`` (single
+    quotes), which is not JSON. Only plain literals are accepted (``ast.literal_eval``).
+    """
+    try:
+        value = json.loads(text)
+    except ValueError:
+        try:
+            value = ast.literal_eval(text)
+        except (ValueError, SyntaxError, MemoryError, RecursionError):
+            return None
+    return value if isinstance(value, dict) else None
 
 
 @dataclass(frozen=True)
@@ -331,16 +349,22 @@ class Bridge:
         elif key == "message":
             await self.player("clock", {"clock": {"message": text[:MESSAGE_MAX]}})
         elif key == "alert":
-            try:
-                alert: Any = json.loads(text) if text.startswith("{") else text
-            except ValueError:
-                return False
+            alert: Any = text
+            if text.startswith("{"):
+                alert = parse_object(text)
+                if alert is None:
+                    log.warning("alert from Home Assistant is not valid JSON: %.80r", text)
+                    return False
+            log.info("alert from Home Assistant: %.80s", text)
             await self.player("alert", {"alert": alert})
         elif key == "weather":
-            try:
-                weather = json.loads(text) if text not in ("", "null", "none") else None
-            except ValueError:
-                return False
+            weather = None
+            if text not in ("", "null", "none"):
+                weather = parse_object(text)
+                if weather is None:
+                    log.warning("weather from Home Assistant is not valid JSON: %.120r", text)
+                    return False
+            log.info("weather from Home Assistant: %.120s", text)
             await self.player("weather", {"weather": weather})
         elif key == "screen" and text in ("ON", "OFF") and self._screen:
             await self.player("display", {"power": "on" if text == "ON" else "standby"})

@@ -290,9 +290,16 @@ async def test_bridge_end_to_end(tmp_path: Path) -> None:
                     break
                 await asyncio.sleep(0.05)
             assert player.weather == {"condition": "rainy", "temperature": 17.5, "unit": "°C"}
+            # Home Assistant can publish a template's dictionary in Python form (single quotes)
+            await ha.publish(f"emberos/{node}/weather/set", "{'condition': 'sunny', 'temperature': 25, 'unit': '°C'}")
+            for _ in range(50):
+                if player.weather["condition"] == "sunny":
+                    break
+                await asyncio.sleep(0.05)
+            assert player.weather == {"condition": "sunny", "temperature": 25, "unit": "°C"}
             await ha.publish(f"emberos/{node}/weather/set", "not json")
             await asyncio.sleep(0.3)
-            assert player.weather["condition"] == "rainy"
+            assert player.weather["condition"] == "sunny"
 
             # Home Front Command alert levels, as a word or as JSON; not held back by the rate limit
             for _ in range(15):
@@ -390,3 +397,12 @@ async def test_bridge_password_and_last_will(tmp_path: Path) -> None:
             await ha.close()
         finally:
             task.cancel()
+
+
+def test_parse_object() -> None:
+    from emberos.web.homeassistant import parse_object
+
+    assert parse_object('{"a": 1}') == {"a": 1}
+    assert parse_object("{'a': 'b', 'n': None, 't': 1.5}") == {"a": "b", "n": None, "t": 1.5}
+    for bad in ("[1]", "not json", "{'a': __import__('os')}", "{'a': (1).real}", "1"):
+        assert parse_object(bad) is None

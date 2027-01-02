@@ -15,6 +15,9 @@ versioning: [SemVer](https://semver.org/).
   System page.
 
 ### Fixed
+- Weather and alert messages that Home Assistant publishes in Python form (single quotes,
+  as a template's dictionary can come out) are accepted; before, they were dropped without
+  a log line. Received and rejected weather and alert messages are now logged.
 - The last weather from Home Assistant is kept across restarts of the player (it was lost
   until the next update from Home Assistant, up to 30 minutes).
 
